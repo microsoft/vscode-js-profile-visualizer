@@ -6,6 +6,7 @@ import { CodeLens, Position } from 'vscode';
 import { once } from './array';
 import { INode } from './common/model';
 import { getCandidateDiskPaths } from './open-location';
+import { lowerCaseInsensitivePath } from './path';
 
 const basenameRe = /[^/\\]+$/;
 export const getBasename = (pathOrUrl: string) => basenameRe.exec(pathOrUrl)?.[0] ?? pathOrUrl;
@@ -25,7 +26,8 @@ export abstract class ProfileAnnotations<TNode extends INode> {
         Math.max(0, node.callFrame.lineNumber),
         Math.max(0, node.callFrame.columnNumber),
       );
-      seen.add(`${node.callFrame.url}/${basePosition.line}`);
+      // Compare normalized paths, so two spellings of one file don't count the node twice
+      seen.add(`${lowerCaseInsensitivePath(node.callFrame.url)}/${basePosition.line}`);
       this.set(node.callFrame.url, basePosition, node);
 
       const src = node.src;
@@ -44,7 +46,7 @@ export abstract class ProfileAnnotations<TNode extends INode> {
           Math.max(0, src.columnNumber - 1),
         );
 
-        const key = `${path}/${position.line}`;
+        const key = `${lowerCaseInsensitivePath(path)}/${position.line}`;
         if (!seen.has(key)) {
           seen.add(key);
           this.set(path, position, node);
@@ -61,6 +63,7 @@ export abstract class ProfileAnnotations<TNode extends INode> {
    * Adds a function to expand performance data for the given location.
    */
   protected addExpansionFn(basename: string, expand: () => void) {
+    basename = lowerCaseInsensitivePath(basename);
     let arr = this.basenamesToExpand.get(basename);
     if (!arr) {
       arr = [];
@@ -81,7 +84,7 @@ export abstract class ProfileAnnotations<TNode extends INode> {
   public abstract getLensesForFile(file: string): CodeLens[];
 
   protected expandForFile(file: string) {
-    const basename = getBasename(file);
+    const basename = lowerCaseInsensitivePath(getBasename(file));
     const fns = this.basenamesToExpand.get(basename);
     if (!fns) {
       return;

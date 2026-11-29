@@ -29,11 +29,12 @@ export function getCaseSensitivePaths() {
 }
 
 /**
- * Lowercases the path if the filesystem is case-insensitive. Warning: this
- * should only be done for the purposes of comparing paths.
+ * Lowercases the path, and uses `/` as the separator, if the filesystem is
+ * case-insensitive (Windows). Warning: this should only be done for the
+ * purposes of comparing paths.
  */
 export function lowerCaseInsensitivePath(path: string) {
-  return isCaseSensitive ? path : path.toLowerCase();
+  return isCaseSensitive ? path : path.toLowerCase().replace(/\\/g, '/');
 }
 
 /**
