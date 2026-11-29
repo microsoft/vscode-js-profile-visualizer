@@ -26,7 +26,8 @@ export abstract class ProfileAnnotations<TNode extends INode> {
         Math.max(0, node.callFrame.lineNumber),
         Math.max(0, node.callFrame.columnNumber),
       );
-      seen.add(`${node.callFrame.url}/${basePosition.line}`);
+      // Compare normalized paths, so two spellings of one file don't count the node twice
+      seen.add(`${lowerCaseInsensitivePath(node.callFrame.url)}/${basePosition.line}`);
       this.set(node.callFrame.url, basePosition, node);
 
       const src = node.src;
@@ -45,7 +46,7 @@ export abstract class ProfileAnnotations<TNode extends INode> {
           Math.max(0, src.columnNumber - 1),
         );
 
-        const key = `${path}/${position.line}`;
+        const key = `${lowerCaseInsensitivePath(path)}/${position.line}`;
         if (!seen.has(key)) {
           seen.add(key);
           this.set(path, position, node);

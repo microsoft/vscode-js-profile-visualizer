@@ -5,6 +5,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TextDocument } from 'vscode';
 
+// These tests simulate Windows, where the workspace folder resolves paths with backslashes
+vi.mock('path', async importOriginal => {
+  const actual = await importOriginal<typeof import('path')>();
+  return { ...actual.win32, default: actual.win32 };
+});
+
 vi.mock('vscode', () => {
   class Position {
     constructor(
@@ -45,16 +51,23 @@ vi.mock('vscode', () => {
 
 const { Category } = await import('./common/model');
 const { CpuProfileAnnotations } = await import('./cpu/cpuProfileAnnotations');
+const { decimalFormat } = await import('./cpu/display');
 const { getCaseSensitivePaths, setCaseSensitivePaths } = await import('./path');
 const { ProfileCodeLensProvider } = await import('./profileCodeLensProvider');
+const { workspace } = (await import('vscode')) as unknown as {
+  workspace: { workspaceFolders: { uri: { fsPath: string } }[] | undefined };
+};
 
 describe('ProfileCodeLensProvider', () => {
   const wasCaseSensitive = getCaseSensitivePaths();
-  afterEach(() => setCaseSensitivePaths(wasCaseSensitive));
+  afterEach(() => {
+    setCaseSensitivePaths(wasCaseSensitive);
+    workspace.workspaceFolders = undefined;
+  });
 
-  const getLensLines = (url: string, sourcePath: string, fsPath: string) => {
+  const getLenses = (url: string, sourcePath: string, fsPath: string, rootPath?: string) => {
     const annotations = new CpuProfileAnnotations();
-    annotations.add(undefined, {
+    annotations.add(rootPath, {
       id: 0,
       category: Category.User,
       selfTime: 1000,
@@ -70,11 +83,16 @@ describe('ProfileCodeLensProvider', () => {
 
     const provider = new ProfileCodeLensProvider();
     provider.registerLenses(annotations);
-    const lenses = provider.provideCodeLenses({
+    return provider.provideCodeLenses({
       uri: { scheme: 'file', fsPath },
-    } as unknown as TextDocument) as { range: { start: { line: number } } }[];
-    return lenses.map(l => l.range.start.line);
+    } as unknown as TextDocument) as {
+      range: { start: { line: number } };
+      command: { title: string };
+    }[];
   };
+
+  const getLensLines = (url: string, sourcePath: string, fsPath: string) =>
+    getLenses(url, sourcePath, fsPath).map(l => l.range.start.line);
 
   it('shows lenses on Windows for a node --cpu-prof profile', () => {
     setCaseSensitivePaths(false);
@@ -87,6 +105,21 @@ describe('ProfileCodeLensProvider', () => {
     setCaseSensitivePaths(false);
     expect(getLensLines('file:///c:/work/App.js', 'c:\\work\\App.js', 'c:\\work\\App.js')).toEqual([
       4, 4,
+    ]);
+  });
+
+  it('counts the times once when the workspace folder resolves the source to another spelling', () => {
+    setCaseSensitivePaths(false);
+    workspace.workspaceFolders = [{ uri: { fsPath: 'c:\\work' } }];
+    const lenses = getLenses(
+      'file:///c:/work/app.js',
+      'c:/work/app.js',
+      'c:\\work\\app.js',
+      'c:\\work',
+    );
+    expect(lenses.map(l => l.command.title)).toEqual([
+      `${decimalFormat.format(1)}ms Self Time, ${decimalFormat.format(3)}ms Total`,
+      'Clear',
     ]);
   });
 });
