@@ -6,6 +6,7 @@ import { CodeLens, Position } from 'vscode';
 import { once } from './array';
 import { INode } from './common/model';
 import { getCandidateDiskPaths } from './open-location';
+import { lowerCaseInsensitivePath } from './path';
 
 const basenameRe = /[^/\\]+$/;
 export const getBasename = (pathOrUrl: string) => basenameRe.exec(pathOrUrl)?.[0] ?? pathOrUrl;
@@ -61,6 +62,7 @@ export abstract class ProfileAnnotations<TNode extends INode> {
    * Adds a function to expand performance data for the given location.
    */
   protected addExpansionFn(basename: string, expand: () => void) {
+    basename = lowerCaseInsensitivePath(basename);
     let arr = this.basenamesToExpand.get(basename);
     if (!arr) {
       arr = [];
@@ -81,7 +83,7 @@ export abstract class ProfileAnnotations<TNode extends INode> {
   public abstract getLensesForFile(file: string): CodeLens[];
 
   protected expandForFile(file: string) {
-    const basename = getBasename(file);
+    const basename = lowerCaseInsensitivePath(getBasename(file));
     const fns = this.basenamesToExpand.get(basename);
     if (!fns) {
       return;
