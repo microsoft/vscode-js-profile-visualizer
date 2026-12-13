@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { buildModel } from './model';
+import { ICpuProfileRaw } from './types';
 
 describe('model', () => {
   for (let i = 0; i < profiles.length; i++) {
@@ -11,6 +12,19 @@ describe('model', () => {
       expect(buildModel(profiles[i])).toMatchSnapshot();
     });
   }
+
+  it('counts the time of a recursive function once', () => {
+    const model = buildModel(recursiveProfile());
+    const fac = model.locations.find(l => l.callFrame.functionName === 'fac')!;
+    const doStuff = model.locations.find(l => l.callFrame.functionName === 'doStuff')!;
+
+    expect(model.nodes.filter(n => n.locationId === fac.id).map(n => n.aggregateTime)).toEqual([
+      40_000, 30_000, 20_000,
+    ]);
+    expect(fac.selfTime).toBe(40_000);
+    expect(fac.aggregateTime).toBe(40_000);
+    expect(doStuff.aggregateTime).toBe(40_000);
+  });
 
   it('does not error on empty, profile', () => {
     buildModel({
@@ -23,6 +37,35 @@ describe('model', () => {
     });
   });
 });
+
+/**
+ * A profile of `doStuff()` calling a recursive `fac()` three levels deep:
+ * (root) -> doStuff -> fac -> fac -> fac. Each fac node has 10ms of self time,
+ * except for the innermost one, which has 20ms.
+ */
+const recursiveProfile = (): ICpuProfileRaw => {
+  const callFrame = (functionName: string, lineNumber: number) => ({
+    functionName,
+    scriptId: '1',
+    url: 'file:///test.js',
+    lineNumber,
+    columnNumber: 0,
+  });
+
+  return {
+    nodes: [
+      { id: 1, callFrame: callFrame('(root)', 0), children: [2] },
+      { id: 2, callFrame: callFrame('doStuff', 7), children: [3] },
+      { id: 3, callFrame: callFrame('fac', 1), children: [4] },
+      { id: 4, callFrame: callFrame('fac', 1), children: [5] },
+      { id: 5, callFrame: callFrame('fac', 1) },
+    ],
+    samples: [3, 4, 5, 5],
+    timeDeltas: [0, 10_000, 10_000, 10_000],
+    startTime: 0,
+    endTime: 40_000,
+  };
+};
 
 const profiles = [
   {

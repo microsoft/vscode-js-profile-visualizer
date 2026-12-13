@@ -74,6 +74,39 @@ const computeAggregateTime = (index: number, nodes: IComputedNode[]): number => 
 };
 
 /**
+ * Walks the call tree depth-first, calling `enter` for each node before its
+ * children and `exit` after them. It uses its own stack, so it works for call
+ * trees of any depth.
+ */
+export const walkNodes = (
+  nodes: ReadonlyArray<IComputedNode>,
+  visitor: { enter(node: IComputedNode): void; exit(node: IComputedNode): void },
+) => {
+  // Entries are `id` to enter a node and `~id` to exit it.
+  const stack: number[] = [];
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    if (nodes[i].parent === undefined) {
+      stack.push(i);
+    }
+  }
+
+  while (stack.length) {
+    const entry = stack.pop() as number;
+    if (entry < 0) {
+      visitor.exit(nodes[~entry]);
+      continue;
+    }
+
+    const node = nodes[entry];
+    visitor.enter(node);
+    stack.push(~entry);
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      stack.push(node.children[i]);
+    }
+  }
+};
+
+/**
  * Ensures that all profile nodes have a location ID, setting them if they
  * aren't provided by default.
  */
@@ -237,10 +270,25 @@ export const buildModel = (profile: ICpuProfileRaw): IProfileModel => {
   // 3. Add the aggregate times for all node children and locations
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i];
-    const location = locations[node.locationId];
-    location.aggregateTime += computeAggregateTime(i, nodes);
-    location.selfTime += node.selfTime;
+    computeAggregateTime(i, nodes);
+    locations[node.locationId].selfTime += node.selfTime;
   }
+
+  // A recursive function has several nodes on the same stack, and the
+  // aggregate time of the outermost one already includes the nodes below it.
+  // Only count the outermost node of each location, so that time isn't
+  // counted more than once.
+  const onStack = new Array<number>(locations.length).fill(0);
+  walkNodes(nodes, {
+    enter: node => {
+      if (onStack[node.locationId]++ === 0) {
+        locations[node.locationId].aggregateTime += node.aggregateTime;
+      }
+    },
+    exit: node => {
+      onStack[node.locationId]--;
+    },
+  });
 
   return {
     nodes,

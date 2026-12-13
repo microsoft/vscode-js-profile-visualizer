@@ -3,7 +3,7 @@
  *--------------------------------------------------------*/
 
 import { Category } from '../common/model';
-import { IComputedNode, IGraphNode, ILocation, IProfileModel } from './model';
+import { IComputedNode, IGraphNode, ILocation, IProfileModel, walkNodes } from './model';
 
 export class BottomUpNode implements IGraphNode {
   public static root() {
@@ -50,9 +50,11 @@ export class BottomUpNode implements IGraphNode {
     public readonly parent?: BottomUpNode,
   ) {}
 
-  public addNode(node: IComputedNode) {
+  public addNode(node: IComputedNode, includeAggregate = true) {
     this.selfTime += node.selfTime;
-    this.aggregateTime += node.aggregateTime;
+    if (includeAggregate) {
+      this.aggregateTime += node.aggregateTime;
+    }
   }
 
   public toJSON(): IGraphNode {
@@ -69,24 +71,39 @@ export class BottomUpNode implements IGraphNode {
   }
 }
 
+/**
+ * Adds `node` to the graph: it goes into the graph node for its own location,
+ * then into the graph nodes for each of its callers in turn. Returns the graph
+ * nodes it was added to.
+ */
 const processNode = (
-  aggregate: BottomUpNode,
+  root: BottomUpNode,
   node: IComputedNode,
   model: IProfileModel,
-  initialNode = node,
+  onStack: Map<BottomUpNode, number>,
 ) => {
-  let child = aggregate.children[node.locationId];
-  if (!child) {
-    child = new BottomUpNode(model.locations[node.locationId], aggregate);
-    aggregate.childrenSize++;
-    aggregate.children[node.locationId] = child;
+  const graphNodes: BottomUpNode[] = [];
+  let aggregate = root;
+  for (let caller: IComputedNode | undefined = node; caller; ) {
+    let child = aggregate.children[caller.locationId];
+    if (!child) {
+      child = new BottomUpNode(model.locations[caller.locationId], aggregate);
+      aggregate.childrenSize++;
+      aggregate.children[caller.locationId] = child;
+    }
+
+    // If an ancestor of this node was already added to the same graph node
+    // (a recursive call), its aggregate time already includes this node's.
+    const count = onStack.get(child) ?? 0;
+    child.addNode(node, count === 0);
+    onStack.set(child, count + 1);
+    graphNodes.push(child);
+
+    aggregate = child;
+    caller = caller.parent ? model.nodes[caller.parent] : undefined;
   }
 
-  child.addNode(initialNode);
-
-  if (node.parent) {
-    processNode(child, model.nodes[node.parent], model, initialNode);
-  }
+  return graphNodes;
 };
 
 /**
@@ -94,11 +111,21 @@ const processNode = (
  */
 export const createBottomUpGraph = (model: IProfileModel) => {
   const root = BottomUpNode.root();
+  const onStack = new Map<BottomUpNode, number>();
+  const added: BottomUpNode[][] = [];
 
-  for (const node of model.nodes) {
-    processNode(root, node, model);
-    root.addNode(node);
-  }
+  walkNodes(model.nodes, {
+    enter: node => {
+      added.push(processNode(root, node, model, onStack));
+      // Only the top of each call tree counts toward the total time.
+      root.addNode(node, node.parent === undefined);
+    },
+    exit: () => {
+      for (const graphNode of added.pop() as BottomUpNode[]) {
+        onStack.set(graphNode, (onStack.get(graphNode) as number) - 1);
+      }
+    },
+  });
 
   return root;
 };
