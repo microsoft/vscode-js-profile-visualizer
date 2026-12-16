@@ -234,7 +234,7 @@ export class ModelRegistry {
   }
 }
 
-const REGISTRY_KEY = '__jsProfileVisualizerModelRegistry_v1';
+const REGISTRY_KEY = '__jsProfileVisualizerModelRegistry_v2';
 
 export const getModelRegistry = (): ModelRegistry =>
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

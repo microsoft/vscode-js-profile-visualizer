@@ -11,7 +11,7 @@ interface IRegistryStats {
   open: { key: string; refs: number; phase?: string; error?: string }[];
 }
 
-const REGISTRY_KEY = '__jsProfileVisualizerModelRegistry_v1';
+const REGISTRY_KEY = '__jsProfileVisualizerModelRegistry_v2';
 const TABLE_ID = 'ms-vscode.vscode-js-profile-table';
 const FLAME_ID = 'ms-vscode.vscode-js-profile-flame';
 const CLEAR_LENSES = 'extension.jsProfileVisualizer.table.clearCodeLenses';

@@ -57,7 +57,7 @@ export class ProfileEditorProvider implements vscode.CustomReadonlyEditorProvide
     const { kind, extensionUri, lenses } = this.options;
     // re-parse if the profile was rewritten since it was last opened; the
     // registry may come from another extension's (older) build, hence `?.`
-    await getModelRegistry().invalidateIfChanged?.(uri, kind);
+    await getModelRegistry().invalidateIfChanged(uri, kind);
     const ref = acquireModel(extensionUri, uri, kind);
     if (lenses && kind !== 'heapsnapshot') {
       // non-owning: lenses go away once the last editor of the profile closes
