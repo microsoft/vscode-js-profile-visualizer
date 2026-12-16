@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  # The wasm models are built from microsoft/vscode-v8-heap-tools. Point this at
+  # `main` once the profile-model work there is merged.
+  HEAP_TOOLS_REF: rearch/profile-model
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: vscode-js-profile-visualizer
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: microsoft/vscode-v8-heap-tools
+          ref: ${{ env.HEAP_TOOLS_REF }}
+          path: vscode-v8-heap-tools
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: vscode-v8-heap-tools
+
+      # Must match the `wasm-bindgen` version pinned in v8-profile-wasm/Cargo.toml.
+      - name: Install wasm-bindgen-cli
+        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+
+      - name: Build wasm models
+        run: node vscode-v8-heap-tools/v8-profile-wasm/build.mjs
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: vscode-js-profile-visualizer/package-lock.json
+
+      - name: Install dependencies
+        working-directory: vscode-js-profile-visualizer
+        run: npm ci
+
+      - name: Generate large fixtures
+        working-directory: vscode-js-profile-visualizer
+        run: >-
+          node ../vscode-v8-heap-tools/fixtures/generate.mjs
+          --tsc node_modules/typescript/bin/tsc
+          --project packages/vscode-js-profile-core/tsconfig.json
+
+      - name: Compile
+        working-directory: vscode-js-profile-visualizer
+        run: npm run compile
+
+      - name: Lint, format, types, unit tests
+        working-directory: vscode-js-profile-visualizer
+        run: npm run test:lint && npm run test:fmt && npm run test:types && npm run test:unit
+
+      - name: Install Playwright
+        working-directory: vscode-js-profile-visualizer
+        run: npx playwright install --with-deps chromium
+
+      - name: Playground e2e
+        working-directory: vscode-js-profile-visualizer
+        run: npm run test:e2e
+
+      - name: VS Code desktop integration
+        working-directory: vscode-js-profile-visualizer
+        run: xvfb-run -a npm run test:integration
+
+      - name: VS Code web e2e
+        working-directory: vscode-js-profile-visualizer
+        run: npm run test:web
