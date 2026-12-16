@@ -8,8 +8,8 @@ const cases = [
   { fixture: 'small.cpuprofile', view: 'table', item: 'row' },
   { fixture: 'small.heapprofile', view: 'table', item: 'row' },
   { fixture: 'issue183-crash.heapsnapshot', view: 'table', item: 'row' },
-  { fixture: 'small.cpuprofile', view: 'flame', item: 'box' },
-  { fixture: 'small.heapprofile', view: 'flame', item: 'box' },
+  { fixture: 'small.cpuprofile', view: 'flame', item: 'flame-chart' },
+  { fixture: 'small.heapprofile', view: 'flame', item: 'flame-chart' },
   { fixture: 'issue183-crash.heapsnapshot', view: 'flame', item: 'retainer' },
 ];
 
@@ -45,7 +45,7 @@ test('switching views reuses the loaded model', async ({ page }) => {
   await page.goto('/?fixture=small.cpuprofile&view=table');
   await expect(page.getByTestId('row').first()).toBeVisible({ timeout: 30_000 });
   await page.getByTestId('view-select').selectOption('flame');
-  await expect(page.getByTestId('box').first()).toBeVisible();
+  await expect(page.getByTestId('flame-chart').first()).toBeVisible();
   await expect(page.getByTestId('console')).toContainText('mount flame/cpuprofile');
 });
 

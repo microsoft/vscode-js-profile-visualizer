@@ -1,0 +1,222 @@
+/*---------------------------------------------------------
+ * Copyright (C) Microsoft Corporation. All rights reserved.
+ *--------------------------------------------------------*/
+
+import { getFunctionName, getLocationText } from 'vscode-js-profile-core/src/client/locations';
+import type { ICallTreeInfo } from 'vscode-js-profile-core/src/model/protocol';
+import { baseClass, classSwatch, colorClassNames, getColorClasses, readTheme } from './colors';
+import { h, icon } from './dom';
+import styles from './flame.css';
+import type { ISelectionState } from './flameChart';
+import { formatPercent, formatValue, ValueUnit } from './ticks';
+
+export interface IDetailsPanelOptions {
+  info: ICallTreeInfo;
+  unit: ValueUnit;
+  total(): number;
+  onSelectFrame(boxId: number): void;
+  onOpen(locationId: number, toSide: boolean): void;
+  onBack(): void;
+  onZoom(): void;
+  onClose(): void;
+}
+
+/**
+ * Panel below the chart with details of the selected box (#93) and its
+ * stack. Frames in the stack select that box when clicked; a separate
+ * button opens the file (#97). Height is capped by CSS and scrolls (#123).
+ */
+export class DetailsPanel {
+  public readonly element: HTMLElement;
+  private readonly classes: Uint8Array;
+  private shownBoxId?: number;
+
+  constructor(private readonly options: IDetailsPanelOptions) {
+    this.classes = getColorClasses(options.info.locations);
+    this.element = h('section', {
+      className: styles.details,
+      'data-testid': 'details',
+      'aria-label': 'Selected frame',
+    });
+    this.element.hidden = true;
+  }
+
+  public update(selection: ISelectionState | undefined) {
+    if (!selection) {
+      this.element.hidden = true;
+      this.shownBoxId = undefined;
+      this.element.replaceChildren();
+      return;
+    }
+
+    const { details, canGoBack } = selection;
+    const { info, unit } = this.options;
+    const { locations } = info;
+    const total = this.options.total();
+    const loc = details.locationId;
+    const where = getLocationText(locations, loc);
+    const cls = baseClass(this.classes[loc]);
+    const theme = readTheme();
+    const openLink = (locationId: number, text: string) =>
+      h(
+        'a',
+        {
+          className: styles.link,
+          href: '#',
+          title: 'Open file (Alt+click to open to the side)',
+          'data-testid': 'details-open',
+          onClick: (e: MouseEvent) => {
+            e.preventDefault();
+            this.options.onOpen(locationId, e.altKey);
+          },
+        },
+        text,
+      );
+
+    const header = h(
+      'div',
+      { className: styles.detailsHeader },
+      h(
+        'button',
+        {
+          className: styles.iconButton,
+          title: 'Back to the previous selection (Backspace)',
+          'aria-label': 'Back',
+          'data-testid': 'details-back',
+          disabled: !canGoBack,
+          onClick: () => this.options.onBack(),
+        },
+        icon('arrow-left'),
+      ),
+      h('span', {
+        className: styles.swatch,
+        style: `background:${classSwatch(theme, cls)}`,
+        title: colorClassNames[cls],
+      }),
+      h(
+        'span',
+        {
+          className: styles.detailsName,
+          'data-testid': 'details-name',
+          title: getFunctionName(locations, loc),
+        },
+        getFunctionName(locations, loc),
+      ),
+      where ? openLink(loc, where) : h('span', { className: styles.muted }, '(no source)'),
+      h('span', { className: styles.spacer }),
+      h(
+        'button',
+        {
+          className: styles.iconButton,
+          title: 'Zoom to this frame (Enter, or double-click)',
+          'aria-label': 'Zoom to frame',
+          'data-testid': 'details-zoom',
+          onClick: () => this.options.onZoom(),
+        },
+        icon('zoom-in'),
+      ),
+      h(
+        'button',
+        {
+          className: styles.iconButton,
+          title: 'Close (Escape)',
+          'aria-label': 'Close',
+          onClick: () => this.options.onClose(),
+        },
+        icon('close'),
+      ),
+    );
+
+    const self = details.selfValue;
+    const stats = h(
+      'div',
+      { className: styles.detailsStats, 'data-testid': 'details-stats' },
+      h(
+        'span',
+        {},
+        'Self ',
+        h('strong', {}, isNaN(self) ? '…' : formatValue(self, unit)),
+        isNaN(self) ? '' : ` (${formatPercent(self, total)})`,
+      ),
+      h(
+        'span',
+        {},
+        'Total ',
+        h('strong', {}, formatValue(details.totalValue, unit)),
+        ` (${formatPercent(details.totalValue, total)})`,
+      ),
+      h('span', { className: styles.muted }, colorClassNames[cls]),
+      h('span', { className: styles.muted }, `Depth ${details.depth}`),
+    );
+
+    const frames = details.stack.map((frame, i) => {
+      const current = frame.boxId === details.boxId;
+      const frameWhere = getLocationText(locations, frame.locationId);
+      const fcls = this.classes[frame.locationId];
+      return h(
+        'li',
+        {
+          className: styles.frame,
+          role: 'button',
+          tabindex: 0,
+          'aria-current': current ? 'true' : undefined,
+          title: `Select ${getFunctionName(locations, frame.locationId)} in the chart`,
+          'data-testid': 'stack-frame',
+          onClick: () => this.options.onSelectFrame(frame.boxId),
+          onKeydown: (e: KeyboardEvent) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              this.options.onSelectFrame(frame.boxId);
+            }
+          },
+        },
+        h('span', { className: styles.frameIndex }, i),
+        h('span', { className: styles.swatch, style: `background:${classSwatch(theme, fcls)}` }),
+        h('span', { className: styles.frameName }, getFunctionName(locations, frame.locationId)),
+        h('span', { className: styles.frameLoc }, frameWhere ?? ''),
+        frameWhere
+          ? h(
+              'button',
+              {
+                className: styles.iconButton,
+                title: 'Open file (Alt+click to open to the side)',
+                'aria-label': 'Open file',
+                'data-testid': 'stack-frame-open',
+                onClick: (e: MouseEvent) => {
+                  e.stopPropagation();
+                  this.options.onOpen(frame.locationId, e.altKey);
+                },
+              },
+              icon('go-to-file'),
+            )
+          : null,
+      );
+    });
+
+    const stack = details.stack.length
+      ? [
+          h(
+            'div',
+            { className: styles.stackTitle },
+            `Stack · ${details.stack.length} frames · click a frame to select it`,
+          ),
+          h('ol', { className: styles.stack }, ...frames),
+        ]
+      : [];
+
+    const scroll = this.element.scrollTop;
+    const sameBox = this.shownBoxId === details.boxId;
+    this.element.replaceChildren(
+      h('div', { className: styles.detailsTop }, header, stats),
+      ...stack,
+    );
+    this.element.hidden = false;
+    this.shownBoxId = details.boxId;
+    if (sameBox) {
+      this.element.scrollTop = scroll;
+    } else {
+      const current = this.element.querySelector('[aria-current="true"]');
+      current?.scrollIntoView({ block: 'nearest' });
+    }
+  }
+}

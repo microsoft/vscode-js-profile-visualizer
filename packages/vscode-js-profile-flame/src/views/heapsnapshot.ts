@@ -2,21 +2,84 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-// TEMPORARY placeholder: renders the retainers graph of a heap snapshot node
-// as a text list, to exercise the model pipeline end to end.
-
 import { ViewMount } from 'vscode-js-profile-core/src/client/host';
+import { hideShell } from 'vscode-js-profile-core/src/client/shell';
 import {
-  createChrome,
-  el,
-  errorText,
-  formatBytes,
-  styles,
-} from 'vscode-js-profile-core/src/client/placeholder/dom';
-import { HeapSortBy, IModelClient } from 'vscode-js-profile-core/src/model/protocol';
+  EdgeType,
+  HeapSortBy,
+  IModelClient,
+  NodeType,
+} from 'vscode-js-profile-core/src/model/protocol';
+import { ColorClass, IFlameTheme, locationColor, readTheme } from '../flame/colors';
+import { h, icon } from '../flame/dom';
+import styles from '../flame/flame.css';
+import { formatPercent, formatValue } from '../flame/ticks';
+import rstyles from '../retainers/retainers.css';
+import {
+  addRetainers,
+  CHILD_LIMIT,
+  buildRetainerTree,
+  edgeLabel,
+  IRetainerTreeNode,
+  layoutRetainers,
+} from '../retainers/tree';
 
-const DEFAULT_RETAINER_DISTANCE = 4;
-const MAX_NODES = 500;
+const DEFAULT_DEPTH = 4;
+const MAX_DEPTH = 12;
+const MAX_NODES = 400;
+const EXPAND_LIMIT = 25;
+const ROW = 21;
+const MIN_NODE_PX = 3;
+
+const nodeTypeNames: { [K in NodeType]: string } = {
+  [NodeType.Hidden]: 'hidden',
+  [NodeType.Array]: 'array',
+  [NodeType.String]: 'string',
+  [NodeType.Object]: 'object',
+  [NodeType.Code]: 'code',
+  [NodeType.Closure]: 'closure',
+  [NodeType.RegExp]: 'regexp',
+  [NodeType.Number]: 'number',
+  [NodeType.Native]: 'native',
+  [NodeType.Synthetic]: 'synthetic',
+  [NodeType.ConcatString]: 'concatenated string',
+  [NodeType.SliceString]: 'sliced string',
+  [NodeType.BigInt]: 'bigint',
+  [NodeType.ObjectShape]: 'object shape',
+  [NodeType.Other]: 'other',
+};
+
+const typeClass = (type: NodeType): ColorClass => {
+  switch (type) {
+    case NodeType.Object:
+    case NodeType.Closure:
+    case NodeType.RegExp:
+      return ColorClass.User;
+    case NodeType.Array:
+    case NodeType.String:
+    case NodeType.ConcatString:
+    case NodeType.SliceString:
+    case NodeType.Number:
+    case NodeType.BigInt:
+      return ColorClass.Module;
+    case NodeType.Native:
+      return ColorClass.GC;
+    default:
+      return ColorClass.System;
+  }
+};
+
+const nodeColor = (theme: IFlameTheme, type: NodeType, index: number) => {
+  const [r, g, b] = locationColor(theme, typeClass(type), index);
+  return `rgb(${r},${g},${b})`;
+};
+
+/** V8 adds 100000000 to the distance of objects that are only weakly reachable. */
+const formatDistance = (d: number) => (d >= 100_000_000 ? 'unreachable' : String(d));
+
+const nodeName = (n: { name: string; id: number }) => `${n.name || '(anonymous)'} @${n.id}`;
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
  * Index of the node to show. Given by the table view in VS Code; in the
@@ -26,81 +89,502 @@ const resolveIndex = async (client: IModelClient, consts: Record<string, unknown
   if (typeof consts.SNAPSHOT_INDEX === 'number') {
     return consts.SNAPSHOT_INDEX;
   }
-
   const groups = await client.call('heap.getClassGroups', 0, 1, HeapSortBy.RetainedSize);
-  if (!groups.rows.length) {
-    throw new Error('The snapshot has no objects');
-  }
-  const members = await client.call(
-    'heap.getClassMembers',
-    groups.rows[0].index,
-    0,
-    1,
-    HeapSortBy.RetainedSize,
-  );
-  if (!members.rows.length) {
+  const group = groups.rows[0];
+  const members =
+    group &&
+    (await client.call('heap.getClassMembers', group.index, 0, 1, HeapSortBy.RetainedSize));
+  if (!members?.rows.length) {
     throw new Error('The snapshot has no objects');
   }
   return members.rows[0].index;
 };
 
+/**
+ * Retainers of a heap snapshot object, as an icicle: the object at the top,
+ * the objects retaining it below. Click selects, double-click focuses a
+ * subtree, and leaves can be expanded on demand.
+ */
 export const mount: ViewMount = (container, client, _host, config) => {
-  const chrome = createChrome(container);
+  let disposed = false;
+  let theme = readTheme();
+  let totalSize = 1;
+  let depth = DEFAULT_DEPTH;
+  let rootIndex: number | undefined;
+  let tree: IRetainerTreeNode | undefined;
+  let selected: IRetainerTreeNode | undefined;
+  let focus: IRetainerTreeNode | undefined;
   let generation = 0;
+  const rootHistory: number[] = [];
 
-  const distance = el('input', {
-    type: 'number',
-    min: 1,
-    placeholder: `Maximum retainer distance (default: ${DEFAULT_RETAINER_DISTANCE})`,
-    'aria-label': 'Maximum retainer distance',
-  });
-  distance.addEventListener('change', () => render());
-  chrome.toolbar.append(distance);
+  const status = h('div', { className: styles.status, 'data-testid': 'status' }, 'Loading…');
+  const setStatus = (text: string, isError = false) => {
+    status.textContent = text;
+    status.classList.toggle(styles.error, isError);
+  };
 
-  const list = el('ul', { className: styles.list });
-  chrome.body.append(list);
+  const title = h('span', { className: rstyles.title, 'data-testid': 'retainers-title' });
+  const depthLabel = h('span', { 'data-testid': 'retainers-depth' }, String(depth));
+  const setDepth = (d: number) => {
+    depth = Math.max(1, Math.min(MAX_DEPTH, d));
+    depthLabel.textContent = String(depth);
+    load();
+  };
+  const backButton = h(
+    'button',
+    {
+      className: styles.iconButton,
+      title: 'Back to the previous object',
+      'aria-label': 'Back',
+      disabled: true,
+      onClick: () => {
+        const prev = rootHistory.pop();
+        if (prev !== undefined) {
+          rootIndex = prev;
+          load();
+        }
+      },
+    },
+    icon('arrow-left'),
+  );
 
-  const render = async () => {
-    const gen = ++generation;
+  const toolbar = h(
+    'div',
+    { className: styles.toolbar },
+    backButton,
+    h('span', { className: styles.muted }, 'Retainers of'),
+    title,
+    h(
+      'span',
+      { className: rstyles.depth, title: 'Retainer depth to load' },
+      'Depth',
+      h(
+        'button',
+        {
+          className: styles.iconButton,
+          'aria-label': 'Less depth',
+          'data-testid': 'depth-less',
+          onClick: () => setDepth(depth - 1),
+        },
+        icon('remove'),
+      ),
+      depthLabel,
+      h(
+        'button',
+        {
+          className: styles.iconButton,
+          'aria-label': 'More depth',
+          'data-testid': 'depth-more',
+          onClick: () => setDepth(depth + 1),
+        },
+        icon('add'),
+      ),
+    ),
+    h(
+      'button',
+      {
+        className: styles.iconButton,
+        title: 'Reset zoom',
+        'aria-label': 'Reset zoom',
+        onClick: () => {
+          focus = undefined;
+          render();
+        },
+      },
+      icon('screen-normal'),
+    ),
+    status,
+  );
+
+  const canvas = h('div', { className: rstyles.canvas });
+  const icicle = h(
+    'div',
+    {
+      className: rstyles.icicle,
+      tabindex: 0,
+      role: 'tree',
+      'aria-label': 'Retainers',
+      'data-testid': 'retainers',
+    },
+    canvas,
+  );
+  const details = h('section', { className: styles.details, 'data-testid': 'details' });
+  details.hidden = true;
+  const view = h('div', { className: styles.view }, toolbar, icicle, details);
+  container.replaceChildren(view);
+
+  const select = (n: IRetainerTreeNode | undefined) => {
+    selected = n;
+    render();
+  };
+
+  const expand = async (n: IRetainerTreeNode) => {
+    const gen = generation;
     try {
-      const index = await resolveIndex(client, config.consts);
-      const maxDepth = Number(distance.value) || DEFAULT_RETAINER_DISTANCE;
-      const [node, graph] = await Promise.all([
-        client.call('heap.getNode', index),
-        client.call('heap.getRetainerGraph', index, maxDepth, MAX_NODES),
-      ]);
-      if (gen !== generation) {
+      const rows = await client.call(
+        'heap.getRetainers',
+        n.node.index,
+        0,
+        EXPAND_LIMIT,
+        HeapSortBy.Distance,
+      );
+      if (gen !== generation || disposed) {
         return;
       }
-
-      const names = new Map(graph.map(n => [n.index, `${n.name || '<unknown>'} @${n.id}`]));
-      list.replaceChildren(
-        ...graph.map(n =>
-          el(
-            'li',
-            { 'data-testid': 'retainer' },
-            `${n.name || '<unknown>'} @${n.id}`,
-            el(
-              'span',
-              { className: styles.muted },
-              n.index === n.retainsIndex
-                ? '  (root of this graph)'
-                : `  —${n.edgeName}→ ${names.get(n.retainsIndex) ?? n.retainsIndex}` +
-                    `  distance ${n.distance}, retained ${formatBytes(n.retainedSize)}`,
-            ),
-          ),
-        ),
-      );
-      chrome.setStatus(
-        node
-          ? `Retainers of ${node.name} @${node.id} (${graph.length} nodes, distance ≤ ${maxDepth})`
-          : `Node ${index} not found`,
-        !node,
-      );
+      const added = addRetainers(n, rows.rows);
+      setStatus(added ? `Loaded ${added} retainer${added === 1 ? '' : 's'}` : 'No more retainers');
+      render();
     } catch (e) {
-      chrome.setStatus(errorText(e), true);
+      setStatus(errorText(e), true);
     }
   };
 
-  render();
+  const reroot = (index: number) => {
+    if (rootIndex !== undefined) {
+      rootHistory.push(rootIndex);
+    }
+    rootIndex = index;
+    load();
+  };
+
+  const renderDetails = () => {
+    const n = selected;
+    if (!n) {
+      details.hidden = true;
+      details.replaceChildren();
+      return;
+    }
+    const node = n.node;
+    const path: IRetainerTreeNode[] = [];
+    for (let p: IRetainerTreeNode | undefined = n; p; p = p.parent) {
+      path.push(p);
+    }
+    details.hidden = false;
+    details.replaceChildren(
+      h(
+        'div',
+        { className: styles.detailsTop },
+        h(
+          'div',
+          { className: styles.detailsHeader },
+          h('span', {
+            className: styles.swatch,
+            style: `background:${nodeColor(theme, node.type, node.index)}`,
+          }),
+          h(
+            'span',
+            { className: styles.detailsName, 'data-testid': 'details-name' },
+            nodeName(node),
+          ),
+          h('span', { className: styles.muted }, nodeTypeNames[node.type] ?? ''),
+          h('span', { className: styles.spacer }),
+          n.expandable
+            ? h(
+                'button',
+                {
+                  className: styles.iconButton,
+                  title: 'Load the retainers of this object',
+                  'data-testid': 'details-expand',
+                  onClick: () => expand(n),
+                },
+                icon('unfold'),
+                'Load retainers',
+              )
+            : null,
+          h(
+            'button',
+            {
+              className: styles.iconButton,
+              title: 'Zoom to this object (double-click)',
+              'aria-label': 'Zoom',
+              onClick: () => {
+                focus = n;
+                render();
+              },
+            },
+            icon('zoom-in'),
+          ),
+          n.parent
+            ? h(
+                'button',
+                {
+                  className: styles.iconButton,
+                  title: 'Show the retainers of this object',
+                  'data-testid': 'details-reroot',
+                  onClick: () => reroot(node.index),
+                },
+                icon('type-hierarchy-super'),
+                'Show its retainers',
+              )
+            : null,
+          h(
+            'button',
+            {
+              className: styles.iconButton,
+              title: 'Close',
+              'aria-label': 'Close',
+              onClick: () => select(undefined),
+            },
+            icon('close'),
+          ),
+        ),
+        h(
+          'div',
+          { className: styles.detailsStats },
+          h('span', {}, 'Self ', h('strong', {}, formatValue(node.selfSize, 'bytes'))),
+          h(
+            'span',
+            {},
+            'Retained ',
+            h('strong', {}, formatValue(node.retainedSize, 'bytes')),
+            ` (${formatPercent(node.retainedSize, totalSize)})`,
+          ),
+          h('span', { className: styles.muted }, `Distance ${formatDistance(node.distance)}`),
+          n.parent
+            ? h(
+                'span',
+                { className: styles.muted },
+                `Retains ${nodeName(n.parent.node)} via ${edgeLabel(node)}`,
+              )
+            : null,
+        ),
+      ),
+      h('div', { className: styles.stackTitle }, 'Retainer path · click to select'),
+      h(
+        'ol',
+        { className: rstyles.path },
+        ...path.map(p =>
+          h(
+            'li',
+            {
+              className: styles.frame,
+              role: 'button',
+              tabindex: 0,
+              'aria-current': p === n ? 'true' : undefined,
+              'data-testid': 'path-node',
+              onClick: () => select(p),
+              onKeydown: (e: KeyboardEvent) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  select(p);
+                }
+              },
+            },
+            h('span', {
+              className: styles.swatch,
+              style: `background:${nodeColor(theme, p.node.type, p.node.index)}`,
+            }),
+            h('span', { className: styles.frameName }, nodeName(p.node)),
+            h(
+              'span',
+              { className: styles.frameLoc },
+              p.parent ? `${edgeLabel(p.node)} → ${nodeName(p.parent.node)}` : '(selected object)',
+            ),
+          ),
+        ),
+      ),
+    );
+  };
+
+  const render = () => {
+    if (!tree) {
+      canvas.replaceChildren();
+      renderDetails();
+      return;
+    }
+    const width = icicle.clientWidth || 800;
+    const { nodes, more } = layoutRetainers(tree, focus);
+    const items: HTMLElement[] = [];
+    let maxDepth = 0;
+    const top = (n: IRetainerTreeNode) => n.depth * ROW;
+    for (const n of nodes) {
+      const px = (n.x1 - n.x0) * width;
+      if (px < MIN_NODE_PX) {
+        continue;
+      }
+      maxDepth = Math.max(maxDepth, n.depth + (n.expandable ? 1 : 0));
+      const node = n.node;
+      const label = n.parent
+        ? [h('span', { className: rstyles.edge }, `${edgeLabel(node)} in `), nodeName(node)]
+        : [nodeName(node)];
+      const el = h(
+        'div',
+        {
+          className: [
+            rstyles.node,
+            n === selected ? rstyles.selected : '',
+            node.edgeType === EdgeType.Weak ? rstyles.weak : '',
+          ].join(' '),
+          role: 'treeitem',
+          'aria-selected': n === selected ? 'true' : 'false',
+          'aria-level': n.depth + 1,
+          'data-testid': 'retainer',
+          'data-index': node.index,
+          title: [
+            nodeName(node),
+            `${nodeTypeNames[node.type] ?? ''} · self ${formatValue(
+              node.selfSize,
+              'bytes',
+            )} · retained ${formatValue(node.retainedSize, 'bytes')} · distance ${formatDistance(
+              node.distance,
+            )}`,
+            n.parent ? `retains ${nodeName(n.parent.node)} via ${edgeLabel(node)}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          style: `left:${n.x0 * 100}%;width:${(n.x1 - n.x0) * 100}%;top:${top(
+            n,
+          )}px;background:${nodeColor(theme, node.type, node.index)};color:${theme.boxText}`,
+          onClick: () => select(n),
+          onDblclick: () => {
+            focus = n === focus ? undefined : n;
+            render();
+          },
+        },
+        ...label,
+        h('span', { className: rstyles.size }, formatValue(node.retainedSize, 'bytes')),
+      );
+      items.push(el);
+      if (n.expandable && px >= 24) {
+        items.push(
+          h(
+            'button',
+            {
+              className: rstyles.more,
+              title: 'Load retainers',
+              'data-testid': 'retainer-more',
+              style: `left:${n.x0 * 100}%;width:${(n.x1 - n.x0) * 100}%;top:${top(n) + ROW}px`,
+              onClick: () => expand(n),
+            },
+            '+ retainers',
+          ),
+        );
+      }
+    }
+    for (const m of more) {
+      if ((m.x1 - m.x0) * width < 16) {
+        continue;
+      }
+      maxDepth = Math.max(maxDepth, m.depth);
+      items.push(
+        h(
+          'button',
+          {
+            className: rstyles.more,
+            title: `Show ${Math.min(m.hidden, CHILD_LIMIT)} more of ${m.hidden} hidden retainers`,
+            'data-testid': 'retainer-hidden',
+            style: `left:${m.x0 * 100}%;width:${(m.x1 - m.x0) * 100}%;top:${m.depth * ROW}px`,
+            onClick: () => {
+              m.parent.limit += CHILD_LIMIT;
+              render();
+            },
+          },
+          `+${m.hidden} more`,
+        ),
+      );
+    }
+    canvas.style.height = `${(maxDepth + 1) * ROW + 8}px`;
+    canvas.replaceChildren(...items);
+    renderDetails();
+  };
+
+  // keyboard navigation over the tree
+  icicle.addEventListener('keydown', e => {
+    const n = selected ?? tree;
+    if (!n) {
+      return;
+    }
+    let next: IRetainerTreeNode | undefined;
+    const siblings = n.parent?.children ?? [];
+    const i = siblings.indexOf(n);
+    switch (e.key) {
+      case 'ArrowUp':
+        next = n.parent;
+        break;
+      case 'ArrowDown':
+        next = n.children[0];
+        if (!next && n.expandable) {
+          expand(n);
+        }
+        break;
+      case 'ArrowLeft':
+        next = siblings[i - 1];
+        break;
+      case 'ArrowRight':
+        next = siblings[i + 1];
+        break;
+      case 'Enter':
+        focus = n === focus ? undefined : n;
+        render();
+        e.preventDefault();
+        return;
+      case 'Escape':
+        select(undefined);
+        e.preventDefault();
+        return;
+      default:
+        return;
+    }
+    e.preventDefault();
+    if (next) {
+      select(next);
+      icicle.querySelector(`.${rstyles.selected}`)?.scrollIntoView({ block: 'nearest' });
+    }
+  });
+
+  const ro = new ResizeObserver(() => render());
+  ro.observe(icicle);
+  const mo = new MutationObserver(() => {
+    theme = readTheme();
+    render();
+  });
+  mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
+  const load = async () => {
+    const gen = ++generation;
+    setStatus('Loading…');
+    try {
+      const [index, info] = await Promise.all([
+        rootIndex ?? resolveIndex(client, config.consts),
+        client.call('heap.getInfo'),
+      ]);
+      hideShell();
+      rootIndex = index;
+      totalSize = info.totalSize || 1;
+      const graph = await client.call('heap.getRetainerGraph', index, depth, MAX_NODES);
+      if (gen !== generation || disposed) {
+        return;
+      }
+      tree = buildRetainerTree(graph, index, depth, graph.length >= MAX_NODES);
+      selected = tree;
+      focus = undefined;
+      backButton.disabled = rootHistory.length === 0;
+      if (!tree) {
+        title.textContent = '';
+        setStatus(`Object ${index} was not found`, true);
+      } else {
+        title.textContent = nodeName(tree.node);
+        title.title = nodeName(tree.node);
+        setStatus(
+          `${graph.length} objects${
+            graph.length >= MAX_NODES ? ' (capped)' : ''
+          }, depth ≤ ${depth}`,
+        );
+      }
+      render();
+    } catch (e) {
+      hideShell();
+      setStatus(errorText(e), true);
+    }
+  };
+
+  load();
+
+  return {
+    dispose: () => {
+      disposed = true;
+      ro.disconnect();
+      mo.disconnect();
+    },
+  };
 };

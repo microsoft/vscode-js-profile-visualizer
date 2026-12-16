@@ -3,7 +3,7 @@
  *--------------------------------------------------------*/
 
 import { ViewMount } from 'vscode-js-profile-core/src/client/host';
-import { mountFlameList } from './callTree';
+import { mountFlameChart } from './callTree';
 
 /** Flame graph of a heap profile. */
-export const mount: ViewMount = mountFlameList;
+export const mount: ViewMount = mountFlameChart;

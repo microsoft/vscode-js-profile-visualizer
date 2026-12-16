@@ -77,6 +77,23 @@ interface IEntry {
  */
 export class ModelRegistry {
   private readonly entries = new Map<string, IEntry>();
+  private modelsStarted = 0;
+
+  /**
+   * Diagnostics used by the integration tests (test/vscode): how many models
+   * (workers) were started in total, and the open ones with their reference
+   * counts. Not used by the extensions themselves.
+   */
+  public stats() {
+    return {
+      started: this.modelsStarted,
+      open: [...this.entries].map(([key, e]) => ({
+        key,
+        refs: e.rc,
+        phase: e.doc.progress?.phase,
+      })),
+    };
+  }
 
   public acquire(
     uri: vscode.Uri,
@@ -94,6 +111,7 @@ export class ModelRegistry {
     if (!entry) {
       entry = { doc: new ModelDocument(kind, uri, new DeferredTransport(start())), rc: 0 };
       this.entries.set(key, entry);
+      this.modelsStarted++;
     }
 
     const e = entry;
