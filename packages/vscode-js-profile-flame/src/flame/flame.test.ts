@@ -3,7 +3,7 @@
  *--------------------------------------------------------*/
 
 import { describe, expect, it } from 'vitest';
-import { FlameMode, IFlameBoxes } from 'vscode-js-profile-core/src/model/protocol';
+import { FlameMode, IFlameBoxes, IFlameQuery } from 'vscode-js-profile-core/src/model/protocol';
 import { buildRowStarts, createLayer, hitTest, navigate, NavDirection, rowRange } from './boxes';
 import { FlameData } from './flameData';
 import { formatPercent, formatTick, formatValue, getTicks, niceStep } from './ticks';
@@ -152,7 +152,7 @@ describe('boxes', () => {
 describe('FlameData', () => {
   const setup = () => {
     const calls: {
-      query: { start: number; end: number; minWidth: number };
+      query: IFlameQuery;
       resolve: () => void;
     }[] = [];
     let changes = 0;
@@ -205,6 +205,32 @@ describe('FlameData', () => {
     await tick();
     const layers = data.layers(FlameMode.LeftHeavy);
     expect(layers[layers.length - 1].query.start).toBeCloseTo(495);
+  });
+
+  it('issues the request for a new mode after an in-flight one completes', async () => {
+    const { data, calls } = setup();
+    data.request(FlameMode.Chronological, { start: 0, end: 1000 }, 1000);
+    calls[0].resolve();
+    await tick();
+    data.request(FlameMode.Chronological, { start: 100, end: 200 }, 1000);
+    await tick(150);
+    expect(calls.length).toBe(2); // chronological detail, in flight
+
+    // switch modes while it's in flight
+    data.request(FlameMode.LeftHeavy, { start: 400, end: 500 }, 1000);
+    expect(calls.length).toBe(3); // left heavy overview
+    calls[2].resolve();
+    await tick(150);
+    expect(calls.length).toBe(3); // the detail request waits for the in-flight one
+
+    calls[1].resolve();
+    await tick(150);
+    expect(calls.length).toBe(4);
+    expect(calls[3].query).toMatchObject({ mode: FlameMode.LeftHeavy, start: 350, end: 550 });
+    calls[3].resolve();
+    await tick();
+    const layers = data.layers(FlameMode.LeftHeavy);
+    expect(layers[layers.length - 1].query.start).toBe(350);
   });
 
   it('drops responses after invalidation', async () => {

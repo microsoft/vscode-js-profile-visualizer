@@ -216,6 +216,10 @@ export class FlameData {
       if (generation === this.generation) {
         this.inFlight = false;
         this.onError(e);
+        const latest = this.wanted;
+        if (latest && latest !== wanted) {
+          this.request(latest.mode, latest.view, latest.devicePx);
+        }
       }
       return;
     }
@@ -231,16 +235,23 @@ export class FlameData {
     }
 
     const latest = this.wanted;
-    if (latest && latest.mode === wanted.mode) {
-      // use the response if it's adequate for where the user is now, or at
-      // least covers it better than what's shown
-      const adequate = isAdequate(query, latest.view, latest.devicePx, total);
-      if (adequate || overlaps(query, latest.view)) {
-        this.setDetail(layer);
-      }
-      if (!adequate) {
-        this.request(latest.mode, latest.view, latest.devicePx);
-      }
+    if (!latest) {
+      return;
+    }
+    if (latest.mode !== wanted.mode) {
+      // the mode changed while in flight: its request was dropped by the
+      // in-flight check in flush(), so issue it now
+      this.request(latest.mode, latest.view, latest.devicePx);
+      return;
+    }
+    // use the response if it's adequate for where the user is now, or at
+    // least covers it better than what's shown
+    const adequate = isAdequate(query, latest.view, latest.devicePx, total);
+    if (adequate || overlaps(query, latest.view)) {
+      this.setDetail(layer);
+    }
+    if (!adequate) {
+      this.request(latest.mode, latest.view, latest.devicePx);
     }
   }
 
