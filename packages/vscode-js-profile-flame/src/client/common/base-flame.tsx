@@ -4,14 +4,13 @@
 
 import { Fragment, FunctionComponent, h } from 'preact';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { binarySearch } from 'vscode-js-profile-core/out/esm/array';
-import { useCssVariables } from 'vscode-js-profile-core/out/esm/client/useCssVariables';
-import { usePersistedState } from 'vscode-js-profile-core/out/esm/client/usePersistedState';
-import { useWindowSize } from 'vscode-js-profile-core/out/esm/client/useWindowSize';
-import { IVscodeApi, VsCodeApi } from 'vscode-js-profile-core/out/esm/client/vscodeApi';
-import { IOpenDocumentMessage } from 'vscode-js-profile-core/out/esm/common/types';
-import { ILocation } from 'vscode-js-profile-core/out/esm/cpu/model';
-import { IHeapProfileNode } from 'vscode-js-profile-core/out/esm/heap/model';
+import { binarySearch } from 'vscode-js-profile-core/src/array';
+import { useCssVariables } from 'vscode-js-profile-core/src/client/useCssVariables';
+import { usePersistedState } from 'vscode-js-profile-core/src/client/usePersistedState';
+import { useWindowSize } from 'vscode-js-profile-core/src/client/useWindowSize';
+import { IVscodeApi, VsCodeApi } from 'vscode-js-profile-core/src/client/vscodeApi';
+import { INode } from 'vscode-js-profile-core/src/common/model';
+import { IOpenDocumentMessage } from 'vscode-js-profile-core/src/common/types';
 import { IBaseTooltipProps } from './base-flame-tooltip';
 import buildBoxes from './build-boxes';
 import { Constants } from './constants';
@@ -71,7 +70,7 @@ interface ISerializedState {
 const epsilon = (bounds: IBounds) => (bounds.maxX - bounds.minX) / 100_000;
 
 const makeBaseFlame =
-  <T extends IHeapProfileNode | ILocation>(): FunctionComponent<{
+  <T extends INode>(): FunctionComponent<{
     columns: ReadonlyArray<IColumn>;
     filtered: ReadonlyArray<number>;
     range: number;

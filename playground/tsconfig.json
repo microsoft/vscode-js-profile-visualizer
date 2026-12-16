@@ -1,0 +1,7 @@
+{
+  "extends": "../scripts/tsconfig.json",
+  "include": ["src", "e2e", "../playwright.config.ts", "../packages/vscode-js-profile-core/src/types"],
+  "compilerOptions": {
+    "noEmit": true
+  }
+}

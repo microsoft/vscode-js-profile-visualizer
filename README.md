@@ -13,8 +13,10 @@ A custom editor for viewing `.cpuprofile` files in VS Code. Pairs well with our 
 
 ## Contributing
 
-This is an npm workspace, with a core package that shares data models and some UI between extensions.
+This is an npm workspace with two extensions (table and flame graph) and a core package that shares the model host, webview client library and some UI between them. Profiles are parsed by the `@vscode/v8-profile-wasm` package from [vscode-v8-heap-tools](https://github.com/microsoft/vscode-v8-heap-tools), which is expected to be checked out (and built with `node v8-profile-wasm/build.mjs`) next to this repo. The models run in a worker owned by the extension host; webviews issue small paged queries over the protocol in `packages/vscode-js-profile-core/src/model/protocol.ts`.
 
+- Everything is bundled with esbuild via `scripts/build.mjs`. `npm run compile` creates production builds of both extensions; `npm run compile:flame` / `compile:table` build only one.
 - You can use `npm run watch` to watch _everything_, or, for example, `npm run watch:flame`, to only watch changes to the flame graph extension.
-- There's a launch config that runs all extensions.
-- `npm run compile`, again with scopes like `compile:flame`, create static compilations of various packages.
+- There's a launch config that runs all extensions, on desktop or in the web extension host.
+- `npm run playground` serves a dev page at http://localhost:5199 that runs the same views outside of VS Code against the model worker, with profiles from a file picker, drag and drop, or the fixtures in `../vscode-v8-heap-tools/fixtures` (override with `PROFILE_FIXTURES`). Use e.g. `?fixture=small.cpuprofile&view=table` to open a fixture directly.
+- `npm test` runs type checking, lint, format checks and unit tests; `npm run test:e2e` runs Playwright smoke tests against the playground (run `npx playwright install chromium` once first).

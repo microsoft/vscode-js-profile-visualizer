@@ -2,13 +2,13 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import * as ChevronDown from '@vscode/codicons/src/icons/chevron-down.svg';
-import * as ChevronRight from '@vscode/codicons/src/icons/chevron-right.svg';
+import ChevronDown from '@vscode/codicons/src/icons/chevron-down.svg';
+import ChevronRight from '@vscode/codicons/src/icons/chevron-right.svg';
 import { ComponentChild, FunctionComponent, h } from 'preact';
 import { useCallback } from 'preact/hooks';
-import { Icon } from 'vscode-js-profile-core/out/esm/client/icons';
-import { classes } from 'vscode-js-profile-core/out/esm/client/util';
-import { ICommonNode } from 'vscode-js-profile-core/out/esm/common/model';
+import { Icon } from 'vscode-js-profile-core/src/client/icons';
+import { classes } from 'vscode-js-profile-core/src/client/util';
+import { ICommonNode } from 'vscode-js-profile-core/src/common/model';
 import { IRowProps } from './base-time-view';
 import getGlobalUniqueId from './get-global-unique-id';
 import styles from './time-view.css';
@@ -80,7 +80,10 @@ export const makeBaseTimeViewRow =
           </div>
         ) : (
           <div className={styles.location} style={{ marginLeft: depth * 15 }}>
-            {expand} <span className={styles.fn} style={{ maxWidth: '80%' }}>{rowText}</span>
+            {expand}{' '}
+            <span className={styles.fn} style={{ maxWidth: '80%' }}>
+              {rowText}
+            </span>
             <span className={styles.file}>
               <a href="#" onClick={onClick}>
                 {locationText}

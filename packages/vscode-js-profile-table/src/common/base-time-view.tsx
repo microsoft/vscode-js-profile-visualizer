@@ -12,9 +12,9 @@ import {
   useRef,
   useState,
 } from 'preact/hooks';
-import { addToSet, removeFromSet, toggleInSet } from 'vscode-js-profile-core/out/esm/array';
-import { ICommonNode } from 'vscode-js-profile-core/out/esm/common/model';
-import { DataProvider, IQueryResults } from 'vscode-js-profile-core/out/esm/ql';
+import { addToSet, removeFromSet, toggleInSet } from 'vscode-js-profile-core/src/array';
+import { ICommonNode } from 'vscode-js-profile-core/src/common/model';
+import { DataProvider, IQueryResults } from 'vscode-js-profile-core/src/ql';
 import styles from './time-view.css';
 import { SortFn } from './types';
 import { makeVirtualList } from './virtual-list';
@@ -300,7 +300,7 @@ export const makeBaseTimeView = <T extends ICommonNode>(): FunctionComponent<{
             depth={row.depth}
             position={row.position}
             promise={childLoads.get(row.node as T)}
-            dataProvider={row.provider}
+            dataProvider={row.provider as DataProvider<unknown>}
             onLoadMore={onLoadMore}
           />
         ) : (

@@ -11,74 +11,71 @@ export const enum Config {
 const allConfig = [Config.PollInterval, Config.ViewDuration, Config.Easing];
 
 import * as vscode from 'vscode';
-import { CpuProfileEditorProvider } from 'vscode-js-profile-core/out/cpu/editorProvider';
-import {
-  createHeapSnapshotWorker,
-  setupHeapSnapshotWebview,
-} from 'vscode-js-profile-core/out/esm/heapsnapshot/editorProvider';
-import { HeapProfileEditorProvider } from 'vscode-js-profile-core/out/heap/editorProvider';
-import { ProfileCodeLensProvider } from 'vscode-js-profile-core/out/profileCodeLensProvider';
+import { attachModelWebview } from 'vscode-js-profile-core/src/editor/attachWebview';
+import { ProfileEditorProvider } from 'vscode-js-profile-core/src/editor/profileEditorProvider';
+import { acquireModel } from 'vscode-js-profile-core/src/model/host/modelDocument';
 import { createMetrics } from './realtime/metrics';
 import { RealtimeSessionTracker, readRealtimeSettings } from './realtimeSessionTracker';
 import { RealtimeWebviewProvider } from './realtimeWebviewProvider';
 
+const RETAINERS_VIEW_TYPE = 'jsProfileVisualizer.heapsnapshot.flame';
+
 export function activate(context: vscode.ExtensionContext) {
   const realtimeTracker = new RealtimeSessionTracker(context);
   const realtime = new RealtimeWebviewProvider(context.extensionUri, realtimeTracker);
+  const extensionUri = context.extensionUri;
 
   context.subscriptions.push(
-    vscode.window.registerCustomEditorProvider(
-      'jsProfileVisualizer.cpuprofile.flame',
-      new CpuProfileEditorProvider(
-        new ProfileCodeLensProvider(),
-        vscode.Uri.joinPath(context.extensionUri, 'out', 'cpu-client.bundle.js'),
-      ),
+    ProfileEditorProvider.register(
       {
-        webviewOptions: {
-          retainContextWhenHidden: true,
-        },
+        kind: 'cpuprofile',
+        viewType: 'jsProfileVisualizer.cpuprofile.flame',
+        bundle: 'cpu-client',
+        extensionUri,
       },
+      { retainContextWhenHidden: true },
     ),
 
-    vscode.window.registerCustomEditorProvider(
-      'jsProfileVisualizer.heapprofile.flame',
-      new HeapProfileEditorProvider(
-        new ProfileCodeLensProvider(),
-        vscode.Uri.joinPath(context.extensionUri, 'out', 'heap-client.bundle.js'),
-      ),
+    ProfileEditorProvider.register(
       {
-        webviewOptions: {
-          retainContextWhenHidden: true,
-        },
+        kind: 'heapprofile',
+        viewType: 'jsProfileVisualizer.heapprofile.flame',
+        bundle: 'heap-client',
+        extensionUri,
       },
+      { retainContextWhenHidden: true },
     ),
 
     vscode.commands.registerCommand(
       'jsProfileVisualizer.heapsnapshot.flame.show',
-      async ({ uri: rawUri, index, name }) => {
+      ({ uri: rawUri, index, name }: { uri: string; index: number; name: string }) => {
         const panel = vscode.window.createWebviewPanel(
-          'jsProfileVisualizer.heapsnapshot.flame',
+          RETAINERS_VIEW_TYPE,
           vscode.l10n.t('Memory Graph: {0}', name),
           vscode.ViewColumn.Beside,
           {
             enableScripts: true,
-            localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'out')],
+            localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'out')],
           },
         );
 
+        // the model is shared with the table editor (if it's open), so this
+        // doesn't parse the snapshot again
         const uri = vscode.Uri.parse(rawUri);
-        const worker = await createHeapSnapshotWorker(uri);
-        const webviewDisposable = await setupHeapSnapshotWebview(
-          worker,
-          vscode.Uri.joinPath(context.extensionUri, 'out', 'heapsnapshot-client.bundle.js'),
+        const ref = acquireModel(extensionUri, uri, 'heapsnapshot');
+        const webviewDisposable = attachModelWebview({
+          webview: panel.webview,
+          model: ref.model,
           uri,
-          panel.webview,
-          { SNAPSHOT_INDEX: index },
-        );
+          extensionUri,
+          bundle: 'heapsnapshot-client',
+          viewType: RETAINERS_VIEW_TYPE,
+          consts: { SNAPSHOT_INDEX: Number(index), SNAPSHOT_NAME: String(name) },
+        });
 
         panel.onDidDispose(() => {
-          worker.dispose();
           webviewDisposable.dispose();
+          ref.dispose();
         });
       },
     ),

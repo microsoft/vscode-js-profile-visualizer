@@ -443,3 +443,46 @@ export interface IModelClient {
   call<K extends ModelMethodName>(method: K, ...args: ModelArgs<K>): Promise<ModelResult<K>>;
   onProgress(listener: (p: IModelLoadProgress) => void): () => void;
 }
+
+// ---------------------------------------------------------------------------
+// Worker transport (extension host / playground <-> model worker)
+// ---------------------------------------------------------------------------
+
+/**
+ * How the worker should obtain the wasm module. The Node worker reads the
+ * `.wasm` file next to its bundle and ignores this; the web worker requires it
+ * (either a URL to fetch, or the bytes / compiled module).
+ */
+export type WasmSource = string | Uint8Array | ArrayBuffer | WebAssembly.Module;
+
+/** First message sent to a model worker. One worker serves one document. */
+export interface IWorkerOpenMessage {
+  type: 'open';
+  kind: DocumentKind;
+  /** Node only: path of the file on disk, which the worker streams itself. */
+  path?: string;
+  /** The whole file contents (transferred). */
+  bytes?: Uint8Array;
+  /** If true, the contents follow as `chunk` messages terminated by `end`. */
+  streaming?: boolean;
+  /** Total size in bytes, if known, for progress reporting. */
+  size?: number;
+  wasm?: WasmSource;
+}
+
+export interface IWorkerChunkMessage {
+  type: 'chunk';
+  bytes: Uint8Array;
+}
+
+export interface IWorkerEndMessage {
+  type: 'end';
+}
+
+export type WorkerInboundMessage =
+  | IWorkerOpenMessage
+  | IWorkerChunkMessage
+  | IWorkerEndMessage
+  | ModelRequest;
+
+export type WorkerOutboundMessage = ModelResponse | IModelLoadProgress;

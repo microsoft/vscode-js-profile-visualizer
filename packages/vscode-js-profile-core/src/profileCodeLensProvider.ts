@@ -3,25 +3,43 @@
  *--------------------------------------------------------*/
 
 import {
+  CancellationToken,
   CodeLens,
   CodeLensProvider,
   commands,
-  Disposable,
   EventEmitter,
-  ProviderResult,
   TextDocument,
 } from 'vscode';
-import { INode } from './common/model';
+import { decimalFormat } from './cpu/display';
 import { DownloadFileProvider } from './download-file-provider';
-import { lowerCaseInsensitivePath } from './path';
-import { ProfileAnnotations } from './profileAnnotations';
+import type { IModelReference, ModelDocument } from './model/host/modelDocument';
+import { FileAnnotations, getBasename, LensFormatter } from './profileAnnotations';
+
+const CLEAR_COMMAND = 'extension.jsProfileVisualizer.table.clearCodeLenses';
+
+const formatters: { [kind: string]: LensFormatter } = {
+  cpuprofile: d =>
+    `${decimalFormat.format(d.selfValue / 1000)}ms Self Time, ` +
+    `${decimalFormat.format(d.totalValue / 1000)}ms Total`,
+  heapprofile: d =>
+    `${decimalFormat.format(d.selfValue / 1000)}kB Self Size, ` +
+    `${decimalFormat.format(d.totalValue / 1000)}kB Total Size`,
+};
+
+interface ICurrent {
+  ref: IModelReference;
+  /** Annotations per basename, queried lazily from the model. */
+  cache: Map<string, Promise<FileAnnotations | undefined>>;
+}
 
 /**
- * Shows code lens information for the currently active profile.
+ * Shows code lens information for the most recently opened profile. Rather
+ * than holding the profile, it lazily asks the model for annotations matching
+ * the basename of each file that's shown.
  */
 export class ProfileCodeLensProvider implements CodeLensProvider {
   private readonly changeEmitter = new EventEmitter<void>();
-  private lenses?: ProfileAnnotations<INode>;
+  private current?: ICurrent;
 
   /**
    * @inheritdoc
@@ -29,27 +47,22 @@ export class ProfileCodeLensProvider implements CodeLensProvider {
   public onDidChangeCodeLenses = this.changeEmitter.event;
 
   /**
-   * Updates the set of lenses currently being displayed.
+   * Shows lenses for the given model, taking ownership of the reference.
    */
-  public registerLenses(lenses: ProfileAnnotations<INode>): Disposable {
+  public registerModel(ref: IModelReference) {
+    this.current?.ref.dispose();
+    this.current = { ref, cache: new Map() };
     commands.executeCommand('setContext', 'jsProfileVisualizer.hasCodeLenses', true);
-    this.lenses = lenses;
-
-    return {
-      dispose: () => {
-        if (this.lenses === lenses) {
-          this.clear();
-        }
-      },
-    };
+    this.changeEmitter.fire();
   }
 
   /**
    * Clears the current set of profiling lenses.
    */
   public clear() {
-    if (this.lenses) {
-      this.lenses = undefined;
+    if (this.current) {
+      this.current.ref.dispose();
+      this.current = undefined;
       commands.executeCommand('setContext', 'jsProfileVisualizer.hasCodeLenses', false);
       this.changeEmitter.fire();
     }
@@ -58,20 +71,54 @@ export class ProfileCodeLensProvider implements CodeLensProvider {
   /**
    * @inheritdoc
    */
-  public provideCodeLenses(document: TextDocument): ProviderResult<CodeLens[]> {
-    const byPath = this.lenses?.getLensesForFile(lowerCaseInsensitivePath(document.uri.fsPath));
-    if (byPath) {
-      return byPath;
+  public async provideCodeLenses(
+    document: TextDocument,
+    token?: CancellationToken,
+  ): Promise<CodeLens[]> {
+    const current = this.current;
+    if (!current) {
+      return [];
     }
 
-    const byUrl =
-      document.uri.scheme === DownloadFileProvider.scheme
-        ? this.lenses?.getLensesForFile(document.uri.query)
-        : undefined;
-    if (byUrl) {
-      return byUrl;
+    const model = current.ref.model;
+    const format = formatters[model.kind] ?? formatters.cpuprofile;
+    const candidates = [document.uri.fsPath];
+    if (document.uri.scheme === DownloadFileProvider.scheme) {
+      candidates.push(document.uri.query);
+    }
+
+    for (const file of candidates) {
+      const basename = getBasename(file);
+      let annotations = current.cache.get(basename);
+      if (!annotations) {
+        annotations = this.load(model, basename);
+        current.cache.set(basename, annotations);
+      }
+
+      const resolved = await annotations;
+      if (token?.isCancellationRequested || this.current !== current) {
+        return [];
+      }
+
+      const lenses = resolved?.getLenses(file, format, CLEAR_COMMAND);
+      if (lenses?.length) {
+        return lenses;
+      }
     }
 
     return [];
+  }
+
+  private async load(model: ModelDocument, basename: string) {
+    try {
+      const rows = await model.call('callTree.getAnnotationsForBasename', basename);
+      if (!rows.length) {
+        return undefined;
+      }
+
+      return new FileAnnotations(rows, await model.getCallTreeInfo());
+    } catch {
+      return undefined;
+    }
   }
 }

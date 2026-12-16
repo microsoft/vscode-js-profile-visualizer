@@ -6,7 +6,9 @@
 		{
 			"type": "npm",
 			"script": "watch",
-			"problemMatcher": "$tsc-watch",
+			"label": "npm: watch",
+			// requires the connor4312.esbuild-problem-matchers extension
+			"problemMatcher": "$esbuild-watch",
 			"isBackground": true,
 			"presentation": {
 				"reveal": "never"
@@ -14,6 +16,20 @@
 			"group": {
 				"kind": "build",
 				"isDefault": true
+			}
+		},
+		{
+			"type": "npm",
+			"script": "playground",
+			"label": "npm: playground",
+			"isBackground": true,
+			"problemMatcher": {
+				"pattern": { "regexp": "^x{0}$" },
+				"background": {
+					"activatesBeginsPattern": "^> playground",
+					"beginsPattern": "^> playground",
+					"endsPattern": "Playground running at"
+				}
 			}
 		}
 	]

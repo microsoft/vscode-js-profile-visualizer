@@ -2,8 +2,7 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import { ILocation } from 'vscode-js-profile-core/out/esm/cpu/model';
-import { IHeapProfileNode } from 'vscode-js-profile-core/out/esm/heap/model';
+import { INode } from 'vscode-js-profile-core/src/common/model';
 
 export interface IBaseInfoBoxProp {
   box: IBox;
@@ -38,7 +37,8 @@ export interface ICanvasSize {
   height: number;
 }
 
-export type IColumnRow = (ILocation | IHeapProfileNode) & {
+// note: previously the CPU or heap model node; to be replaced by protocol types
+export type IColumnRow = INode & {
   graphId: number; // unique ID of the location in the graph
 };
 

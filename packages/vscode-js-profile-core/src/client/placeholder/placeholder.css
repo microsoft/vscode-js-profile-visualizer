@@ -1,0 +1,131 @@
+/*---------------------------------------------------------
+ * Copyright (C) Microsoft Corporation. All rights reserved.
+ *--------------------------------------------------------*/
+
+.view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size, 13px);
+  color: var(--vscode-foreground);
+}
+
+.toolbar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--vscode-panel-border, transparent);
+  flex-shrink: 0;
+}
+
+.toolbar input {
+  flex-grow: 1;
+  min-width: 100px;
+  padding: 3px 6px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  outline: none;
+}
+
+.toolbar input:focus {
+  border-color: var(--vscode-focusBorder);
+}
+
+.toolbar input.invalid {
+  border-color: var(--vscode-inputValidation-errorBorder, red);
+}
+
+.toolbar button {
+  padding: 3px 8px;
+  color: var(--vscode-button-secondaryForeground, var(--vscode-button-foreground));
+  background: var(--vscode-button-secondaryBackground, var(--vscode-button-background));
+  border: none;
+  cursor: pointer;
+}
+
+.toolbar button[aria-pressed='true'] {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+}
+
+.status {
+  padding: 4px 8px;
+  color: var(--vscode-descriptionForeground);
+  flex-shrink: 0;
+}
+
+.status.error {
+  color: var(--vscode-errorForeground);
+}
+
+.body {
+  flex-grow: 1;
+  overflow: auto;
+  font-family: var(--vscode-editor-font-family, monospace);
+}
+
+.table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.table th {
+  position: sticky;
+  top: 0;
+  text-align: left;
+  font-weight: normal;
+  padding: 2px 8px;
+  background: var(--vscode-editor-background);
+  border-bottom: 1px solid var(--vscode-panel-border, transparent);
+}
+
+.table td {
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+
+.table tr:hover td {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  width: 1px;
+}
+
+.toggle {
+  cursor: pointer;
+  display: inline-block;
+  width: 1em;
+  opacity: 0.8;
+}
+
+.link {
+  color: var(--vscode-textLink-foreground);
+  cursor: pointer;
+  text-decoration: none;
+  margin-left: 8px;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.muted {
+  color: var(--vscode-descriptionForeground);
+}
+
+.list {
+  margin: 0;
+  padding: 4px 8px;
+  list-style: none;
+}
+
+.list li {
+  white-space: pre;
+  line-height: 1.5;
+}

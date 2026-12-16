@@ -2,12 +2,12 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import * as Flame from '@vscode/codicons/src/icons/flame.svg';
+import Flame from '@vscode/codicons/src/icons/flame.svg';
 import { FunctionComponent, h } from 'preact';
 import { useCallback, useContext } from 'preact/hooks';
-import { ToggleButton } from 'vscode-js-profile-core/out/esm/client/toggle-button';
-import { VsCodeApi } from 'vscode-js-profile-core/out/esm/client/vscodeApi';
-import { IReopenWithEditor } from 'vscode-js-profile-core/out/esm/common/types';
+import { ToggleButton } from 'vscode-js-profile-core/src/client/toggle-button';
+import { VsCodeApi } from 'vscode-js-profile-core/src/client/vscodeApi';
+import { IReopenWithEditor } from 'vscode-js-profile-core/src/common/types';
 
 const OpenFlameButton: FunctionComponent<{ viewType: string; requireExtension: string }> = ({
   viewType,

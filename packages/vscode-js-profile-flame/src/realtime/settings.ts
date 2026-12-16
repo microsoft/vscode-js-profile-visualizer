@@ -2,7 +2,22 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import { Color, observeColors } from 'vscode-webview-tools';
+import type { Color } from 'vscode-webview-tools';
+import { observeColors } from 'vscode-webview-tools';
+
+// esbuild can't inline const enums declared in .d.ts files, so spell out the values
+const ColorKey = {
+  SideBarBackground: 'sideBar-background' as Color,
+  SideBarForeground: 'sideBar-foreground' as Color,
+  Foreground: 'foreground' as Color,
+  TreeIndentGuidesStroke: 'tree-indentGuidesStroke' as Color,
+  ChartsRed: 'charts-red' as Color,
+  ChartsYellow: 'charts-yellow' as Color,
+  ChartsBlue: 'charts-blue' as Color,
+  ChartsOrange: 'charts-orange' as Color,
+  ChartsPurple: 'charts-purple' as Color,
+  ChartsGreen: 'charts-green' as Color,
+};
 import { Metric } from './baseMetric';
 import { createMetrics } from './metrics';
 import { ISettings, MessageType, getSteps } from './protocol';
@@ -40,16 +55,16 @@ export class Settings {
 
     observeColors(c => {
       this.colors = {
-        background: c[Color.SideBarBackground],
-        foreground: c[Color.SideBarForeground] || c[Color.Foreground],
-        border: c[Color.TreeIndentGuidesStroke],
+        background: c[ColorKey.SideBarBackground],
+        foreground: c[ColorKey.SideBarForeground] || c[ColorKey.Foreground],
+        border: c[ColorKey.TreeIndentGuidesStroke],
         graphs: [
-          c[Color.ChartsRed],
-          c[Color.ChartsYellow],
-          c[Color.ChartsBlue],
-          c[Color.ChartsOrange],
-          c[Color.ChartsPurple],
-          c[Color.ChartsGreen],
+          c[ColorKey.ChartsRed],
+          c[ColorKey.ChartsYellow],
+          c[ColorKey.ChartsBlue],
+          c[ColorKey.ChartsOrange],
+          c[ColorKey.ChartsPurple],
+          c[ColorKey.ChartsGreen],
         ],
       };
       this.fireChange();

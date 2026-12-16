@@ -3,10 +3,10 @@
  *--------------------------------------------------------*/
 
 import { Fragment, FunctionComponent, h } from 'preact';
-import { MiddleOut } from 'vscode-js-profile-core/out/esm/client/middleOutCompression';
-import { classes } from 'vscode-js-profile-core/out/esm/client/util';
-import { getNodeText } from 'vscode-js-profile-core/out/esm/common/display';
-import { INode } from 'vscode-js-profile-core/out/esm/common/model';
+import { MiddleOut } from 'vscode-js-profile-core/src/client/middleOutCompression';
+import { classes } from 'vscode-js-profile-core/src/client/util';
+import { getNodeText } from 'vscode-js-profile-core/src/common/display';
+import { INode } from 'vscode-js-profile-core/src/common/model';
 import styles from '../common/flame-graph.css';
 import { HighlightSource } from '../common/types';
 

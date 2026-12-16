@@ -4,7 +4,7 @@
 
 import { ComponentChild, FunctionComponent, RefObject, h } from 'preact';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { useResizeObserver } from 'vscode-js-profile-core/out/esm/client/useResizeObserver';
+import { useResizeObserver } from 'vscode-js-profile-core/src/client/useResizeObserver';
 
 export interface IVirtualListProps<T> {
   containerRef?: RefObject<HTMLDivElement>;

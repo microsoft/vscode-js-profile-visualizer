@@ -4,7 +4,7 @@
 
 import { FunctionComponent, h } from 'preact';
 import { useCallback } from 'preact/hooks';
-import { classes } from 'vscode-js-profile-core/out/esm/client/util';
+import { classes } from 'vscode-js-profile-core/src/client/util';
 import { Constants } from '../common/constants';
 import { IBounds, IDrag, LockBound } from '../common/types';
 import styles from './common.css';

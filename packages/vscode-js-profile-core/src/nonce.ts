@@ -13,5 +13,12 @@ export function makeNonce(length = 32) {
   return str;
 }
 
-export const nonceHeader = (nonce: string) =>
-  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">`;
+/**
+ * Content security policy for our webviews: scripts only with the nonce;
+ * styles, fonts and images only from the extension (plus inline styles,
+ * which preact and the critical shell CSS use).
+ */
+export const nonceHeader = (nonce: string, cspSource: string) =>
+  `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; ` +
+  `script-src 'nonce-${nonce}'; style-src ${cspSource} 'unsafe-inline'; ` +
+  `font-src ${cspSource}; img-src ${cspSource} data:;">`;

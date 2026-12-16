@@ -2,95 +2,121 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import { CodeLens, Position } from 'vscode';
-import { once } from './array';
-import { INode } from './common/model';
+import { CodeLens, Position, Range, Uri } from 'vscode';
+import type { IAnnotationRow, ICallTreeInfo } from './model/protocol';
 import { getCandidateDiskPaths } from './open-location';
+import { lowerCaseInsensitivePath } from './path';
 
 const basenameRe = /[^/\\]+$/;
 export const getBasename = (pathOrUrl: string) => basenameRe.exec(pathOrUrl)?.[0] ?? pathOrUrl;
 
+export interface IAnnotationData {
+  selfValue: number;
+  totalValue: number;
+  ticks: number;
+}
+
+/** Formats the lens title for an annotation. */
+export type LensFormatter = (data: IAnnotationData) => string;
+
 /**
- * A collection of profile data. Paths are expanded lazily, as doing so
- * up-front for very large profiles turned out to be costly (mainly in path)
- * manipulation.
+ * Annotations for one basename, resolved to the files (and lines) they may
+ * apply to. Built from `callTree.getAnnotationsForBasename` results and the
+ * model's location table.
  */
-export abstract class ProfileAnnotations<TNode extends INode> {
-  protected readonly basenamesToExpand = new Map<string, (() => void)[]>();
+export class FileAnnotations {
+  private readonly data = new Map<string, { position: Position; data: IAnnotationData }[]>();
 
-  public add(rootPath: string | undefined, node: TNode) {
-    const expand = once(() => {
+  constructor(rows: IAnnotationRow[], info: Pick<ICallTreeInfo, 'rootPath' | 'locations'>) {
+    const { locations, rootPath } = info;
+    for (const row of rows) {
+      const id = row.locationId;
+      const url = locations.url[id];
       const seen = new Set<string>();
-      const basePosition = new Position(
-        Math.max(0, node.callFrame.lineNumber),
-        Math.max(0, node.callFrame.columnNumber),
-      );
-      seen.add(`${node.callFrame.url}/${basePosition.line}`);
-      this.set(node.callFrame.url, basePosition, node);
-
-      const src = node.src;
-      if (
-        !src ||
-        src.source.sourceReference !== 0 ||
-        !src.source.path ||
-        src.source.path === node.callFrame.url
-      ) {
-        return;
-      }
-
-      for (const path of getCandidateDiskPaths(rootPath, src.source)) {
-        const position = new Position(
-          Math.max(0, src.lineNumber - 1),
-          Math.max(0, src.columnNumber - 1),
-        );
-
-        const key = `${path}/${position.line}`;
+      const add = (file: string, position: Position) => {
+        const key = `${lowerCaseInsensitivePath(file)}/${position.line}`;
         if (!seen.has(key)) {
           seen.add(key);
-          this.set(path, position, node);
+          this.set(file, position, row);
+        }
+      };
+
+      if (url) {
+        const position = new Position(
+          Math.max(0, locations.lineNumber[id]),
+          Math.max(0, locations.columnNumber[id]),
+        );
+        add(url, position);
+        if (url.startsWith('file:')) {
+          try {
+            add(Uri.parse(url).fsPath, position);
+          } catch {
+            // ignored
+          }
         }
       }
+
+      const src = locations.src[id];
+      if (!src?.path || src.path === url) {
+        continue;
+      }
+
+      const position = new Position(
+        Math.max(0, src.lineNumber - 1),
+        Math.max(0, src.columnNumber - 1),
+      );
+      for (const path of getCandidateDiskPaths(rootPath, { path: src.path })) {
+        add(path, position);
+      }
+    }
+  }
+
+  /** Gets lenses for a file, ordered by line number. */
+  public getLenses(file: string, format: LensFormatter, clearCommand: string): CodeLens[] {
+    const list = this.data.get(lowerCaseInsensitivePath(file));
+    if (!list) {
+      return [];
+    }
+
+    return list.flatMap(({ position, data }) => {
+      if (data.totalValue === 0 && data.selfValue === 0) {
+        return [];
+      }
+
+      const range = new Range(position, position);
+      return [
+        new CodeLens(range, { title: format(data), command: '' }),
+        new CodeLens(range, { title: 'Clear', command: clearCommand }),
+      ];
     });
-
-    this.addExpansionFn(getBasename(node.callFrame.url), expand);
-    if (node.src?.source.path) {
-      this.addExpansionFn(getBasename(node.src.source.path), expand);
-    }
-  }
-  /**
-   * Adds a function to expand performance data for the given location.
-   */
-  protected addExpansionFn(basename: string, expand: () => void) {
-    let arr = this.basenamesToExpand.get(basename);
-    if (!arr) {
-      arr = [];
-      this.basenamesToExpand.set(basename, arr);
-    }
-
-    arr.push(expand);
   }
 
-  /**
-   * Adds a new code lens at the given location in the file.
-   */
-  protected abstract set(file: string, position: Position, data: TNode): void;
-
-  /**
-   * Get all lenses for a file. Ordered by line number.
-   */
-  public abstract getLensesForFile(file: string): CodeLens[];
-
-  protected expandForFile(file: string) {
-    const basename = getBasename(file);
-    const fns = this.basenamesToExpand.get(basename);
-    if (!fns) {
-      return;
+  private set(file: string, position: Position, row: IAnnotationRow) {
+    const key = lowerCaseInsensitivePath(file);
+    let list = this.data.get(key);
+    if (!list) {
+      list = [];
+      this.data.set(key, list);
     }
 
-    for (const fn of fns) {
-      fn();
+    let index = 0;
+    while (index < list.length && list[index].position.line < position.line) {
+      index++;
     }
 
-    this.basenamesToExpand.delete(basename);
+    const existing = list[index];
+    if (existing?.position.line === position.line) {
+      if (position.character < existing.position.character) {
+        existing.position = position;
+      }
+      existing.data.selfValue += row.selfValue;
+      existing.data.totalValue += row.totalValue;
+      existing.data.ticks += row.ticks;
+    } else {
+      list.splice(index, 0, {
+        position,
+        data: { selfValue: row.selfValue, totalValue: row.totalValue, ticks: row.ticks },
+      });
+    }
   }
 }

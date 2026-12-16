@@ -1,0 +1,14 @@
+{
+  "name": "vscode-js-profile-playground",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Dev playground that runs the profile views outside of VS Code",
+  "scripts": {
+    "start": "node serve.mjs"
+  },
+  "dependencies": {
+    "vscode-js-profile-core": "*",
+    "vscode-js-profile-flame": "*",
+    "vscode-js-profile-table": "*"
+  }
+}

@@ -2,7 +2,7 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import { ICommonNode } from 'vscode-js-profile-core/out/esm/common/model';
+import { ICommonNode } from 'vscode-js-profile-core/src/common/model';
 
 export default (node: ICommonNode) => {
   const parts = [node.id];

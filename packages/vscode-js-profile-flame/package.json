@@ -25,8 +25,8 @@
   },
   "scripts": {
     "pack": "vsce package --yarn",
-    "compile": "rimraf out && webpack --mode production",
-    "watch": "webpack --mode development --watch"
+    "compile": "node ../../scripts/build.mjs --production --package=vscode-js-profile-flame",
+    "watch": "node ../../scripts/build.mjs --watch --package=vscode-js-profile-flame"
   },
   "icon": "resources/logo.png",
   "activationEvents": [

@@ -20,8 +20,8 @@
   },
   "scripts": {
     "pack": "vsce package --yarn",
-    "compile": "rimraf out && webpack --mode production",
-    "watch": "webpack --mode development --watch"
+    "compile": "node ../../scripts/build.mjs --production --package=vscode-js-profile-table",
+    "watch": "node ../../scripts/build.mjs --watch --package=vscode-js-profile-table"
   },
   "icon": "resources/icon.png",
   "publisher": "ms-vscode",

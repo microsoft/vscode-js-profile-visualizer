@@ -1,0 +1,119 @@
+/*---------------------------------------------------------
+ * Copyright (C) Microsoft Corporation. All rights reserved.
+ *--------------------------------------------------------*/
+
+// Dev server for the playground: esbuild serves (and rebuilds on request) the
+// page bundle and the model web worker; this proxy adds the wasm, codicons and
+// profile fixtures. Usage: node serve.mjs [--port=5199]
+//
+// Fixtures are read from $PROFILE_FIXTURES, defaulting to
+// ../vscode-v8-heap-tools/fixtures next to this repo.
+
+import * as esbuild from 'esbuild';
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import { dirname, extname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { root, wasmPath, webviewOptions, webWorkerOptions } from '../scripts/build.mjs';
+
+const require = createRequire(import.meta.url);
+const here = dirname(fileURLToPath(import.meta.url));
+const portArg = process.argv.find(a => a.startsWith('--port='));
+const port = Number(portArg?.slice('--port='.length) || process.env.PORT || 5199);
+const fixturesDir = resolve(
+  process.env.PROFILE_FIXTURES || join(root, '..', 'vscode-v8-heap-tools', 'fixtures'),
+);
+const codiconsDir = join(dirname(require.resolve('@vscode/codicons/package.json')), 'dist');
+const wwwDir = join(here, 'www');
+const profileExtensions = new Set(['.cpuprofile', '.heapprofile', '.heapsnapshot']);
+
+const ctx = await esbuild.context({
+  ...webviewOptions({
+    outdir: join(wwwDir, 'out'),
+    entryPoints: {
+      main: join(here, 'src', 'main.ts'),
+      'modelWorker.web': webWorkerOptions({}).entryPoints[0],
+    },
+  }),
+  entryNames: '[name]',
+  sourcemap: 'linked',
+});
+
+const esbuildServer = await ctx.serve({ servedir: wwwDir, host: '127.0.0.1', port: 0 });
+
+const mime = {
+  '.wasm': 'application/wasm',
+  '.css': 'text/css',
+  '.ttf': 'font/ttf',
+  '.json': 'application/json',
+};
+
+const sendFile = (res, file, contentType) => {
+  if (!existsSync(file) || !statSync(file).isFile()) {
+    res.writeHead(404).end('Not found');
+    return;
+  }
+  res.writeHead(200, {
+    'Content-Type': contentType || mime[extname(file)] || 'application/octet-stream',
+    'Content-Length': statSync(file).size,
+    'Cache-Control': 'no-store',
+  });
+  createReadStream(file).pipe(res);
+};
+
+/** Resolves `name` inside `dir`, refusing path traversal. */
+const safeJoin = (dir, name) => {
+  const file = resolve(dir, decodeURIComponent(name));
+  return file.startsWith(dir + sep) ? file : undefined;
+};
+
+const listFixtures = () =>
+  existsSync(fixturesDir)
+    ? readdirSync(fixturesDir)
+        .filter(f => profileExtensions.has(extname(f)))
+        .map(name => ({ name, size: statSync(join(fixturesDir, name)).size }))
+    : [];
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  const path = url.pathname;
+
+  if (path === '/fixtures/' || path === '/fixtures') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ dir: fixturesDir, fixtures: listFixtures() }));
+    return;
+  }
+  if (path.startsWith('/fixtures/')) {
+    const file = safeJoin(fixturesDir, path.slice('/fixtures/'.length));
+    return file ? sendFile(res, file) : res.writeHead(403).end();
+  }
+  if (path === '/v8_profile_wasm_bg.wasm') {
+    return sendFile(res, wasmPath());
+  }
+  if (path.startsWith('/codicons/')) {
+    const file = safeJoin(codiconsDir, path.slice('/codicons/'.length));
+    return file ? sendFile(res, file) : res.writeHead(403).end();
+  }
+
+  const proxy = http.request(
+    {
+      hostname: esbuildServer.hosts[0] ?? '127.0.0.1',
+      port: esbuildServer.port,
+      path: req.url,
+      method: req.method,
+      headers: req.headers,
+    },
+    proxyRes => {
+      res.writeHead(proxyRes.statusCode, proxyRes.headers);
+      proxyRes.pipe(res);
+    },
+  );
+  proxy.on('error', e => res.writeHead(502).end(String(e)));
+  req.pipe(proxy);
+});
+
+server.listen(port, () => {
+  console.log(`Playground running at http://localhost:${port}/`);
+  console.log(`Fixtures: ${fixturesDir}${existsSync(fixturesDir) ? '' : ' (missing)'}`);
+});

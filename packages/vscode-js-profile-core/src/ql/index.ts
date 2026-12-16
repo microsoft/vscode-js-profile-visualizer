@@ -2,9 +2,14 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import { compile, lex } from './parser';
-import { Property } from './types';
+import { evaluateQuery } from './evaluate';
+import { parseQuery } from './parser';
+import { Property, QuerySchema } from './types';
 
+export * from './evaluate';
+export { ParseError, compile, lex, parseQuery, queryHelp } from './parser';
+export type { ICompileOptions } from './parser';
+export * from './schemas';
 export * from './types';
 
 type ReadRange<T> = (start: number, end: number, sort?: (a: T, b: T) => number) => Promise<T[]>;
@@ -159,8 +164,29 @@ export type IQueryResults<T> = {
   selectedAndParents: Set<T>;
 };
 
+/**
+ * Evaluates a query against the data already loaded in a data source. Kept
+ * for client-side filtering in older components; models filter in the worker
+ * via `setFilter(parseQuery(...))` instead.
+ */
 export const evaluate = <T>(q: IQuery<T>): IQueryResults<T> => {
-  const filter = compile(lex(q.input), q);
+  const { properties, genericMatchStr } = q.datasource;
+  const schema: QuerySchema = {};
+  for (const [name, prop] of Object.entries(properties)) {
+    schema[name] = { type: prop.type };
+  }
+
+  const expr = parseQuery(q.input, schema, q);
+  const filter = (model: T) =>
+    !expr ||
+    evaluateQuery(
+      expr,
+      p =>
+        Object.prototype.hasOwnProperty.call(properties, p)
+          ? properties[p].accessor(model)
+          : undefined,
+      () => genericMatchStr(model),
+    );
   const results: IQueryResults<T> = {
     selected: new Set(),
     selectedAndParents: new Set(),
