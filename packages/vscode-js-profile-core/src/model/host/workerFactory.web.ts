@@ -10,7 +10,7 @@ import type { DocumentKind, IWorkerOpenMessage, WorkerInboundMessage } from '../
 import { initWasm, WASM_FILE_NAME } from '../wasm';
 import { loadWasmSource } from '../worker/loadWasm';
 import { ModelWorker } from '../worker/modelWorker';
-import { IWorkerTransport, transferablesOf, WorkerListeners } from './transport';
+import { IWorkerTransport, WorkerListeners } from './transport';
 
 export const MODEL_WORKER_FILE = 'modelWorker.web.js';
 
@@ -75,15 +75,14 @@ export const startModelWorker = async (
 
   try {
     const contents = await bytes;
-    transport.post(
-      {
-        type: 'open',
-        kind,
-        bytes: contents,
-        wasm: vscode.Uri.joinPath(out, WASM_FILE_NAME).toString(true),
-      } satisfies IWorkerOpenMessage,
-      transferablesOf(contents),
-    );
+    // copied rather than transferred: providers in this extension host
+    // (e.g. in-memory file systems) may return a buffer they keep using
+    transport.post({
+      type: 'open',
+      kind,
+      bytes: contents,
+      wasm: vscode.Uri.joinPath(out, WASM_FILE_NAME).toString(true),
+    } satisfies IWorkerOpenMessage);
   } catch (e) {
     transport.terminate();
     throw e;

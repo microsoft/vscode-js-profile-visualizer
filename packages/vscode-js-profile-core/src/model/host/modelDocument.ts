@@ -129,6 +129,7 @@ export class ModelRegistry {
         key,
         refs: e.rc,
         phase: e.doc.progress?.phase,
+        error: e.doc.progress?.error,
       })),
     };
   }
@@ -152,7 +153,9 @@ export class ModelRegistry {
         rc: 0,
         version: this.fs.version(uri),
       };
-      created.watcher = this.fs.watch(uri, () => this.invalidate(key, created));
+      // events can be stale, e.g. for a profile written just before it was
+      // opened, so only invalidate if the file really changed
+      created.watcher = this.fs.watch(uri, () => this.invalidateEntryIfChanged(key, created));
       entry = created;
       this.entries.set(key, entry);
       this.modelsStarted++;
@@ -188,10 +191,13 @@ export class ModelRegistry {
   public async invalidateIfChanged(uri: vscode.Uri, kind: DocumentKind) {
     const key = this.key(uri, kind);
     const entry = this.entries.get(key);
-    if (!entry) {
-      return;
+    if (entry) {
+      await this.invalidateEntryIfChanged(key, entry);
     }
-    const [before, now] = await Promise.all([entry.version, this.fs.version(uri)]);
+  }
+
+  private async invalidateEntryIfChanged(key: string, entry: IEntry) {
+    const [before, now] = await Promise.all([entry.version, this.fs.version(entry.doc.uri)]);
     if (before !== now) {
       this.invalidate(key, entry);
     }

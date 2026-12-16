@@ -136,6 +136,14 @@ export const useModelProgress = (client: IModelClient) => {
   return progress;
 };
 
+/** Placeholder of a table whose model failed to load. */
+export const LoadError: FunctionComponent<{ progress: IModelLoadProgress }> = ({ progress }) => (
+  <span className={styles.loadError} data-testid="load-error" role="alert">
+    <i className="codicon codicon-error" /> Could not load the profile:{' '}
+    {progress.error || 'unknown error'}
+  </span>
+);
+
 /** Horizontal split with a draggable sash; the bottom pane has a persisted height. */
 export const SplitPane: FunctionComponent<{
   top: ComponentChild;

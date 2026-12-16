@@ -8,7 +8,7 @@
 import * as vscode from 'vscode';
 import { Worker } from 'worker_threads';
 import type { DocumentKind, IWorkerOpenMessage } from '../protocol';
-import { IWorkerTransport, transferablesOf, WorkerListeners } from './transport';
+import { IWorkerTransport, WorkerListeners } from './transport';
 
 export const MODEL_WORKER_FILE = 'modelWorker.js';
 
@@ -48,10 +48,9 @@ export const startModelWorker = async (
   } else {
     try {
       const bytes = await vscode.workspace.fs.readFile(uri);
-      transport.post(
-        { type: 'open', kind, bytes } satisfies IWorkerOpenMessage,
-        transferablesOf(bytes),
-      );
+      // copied rather than transferred: providers in this extension host
+      // (e.g. in-memory file systems) may return a buffer they keep using
+      transport.post({ type: 'open', kind, bytes } satisfies IWorkerOpenMessage);
     } catch (e) {
       transport.terminate();
       throw e;

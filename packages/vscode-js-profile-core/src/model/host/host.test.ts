@@ -108,14 +108,22 @@ describe('ModelRegistry', () => {
     expect(first.model.isDisposed).to.equal(false); // still referenced by its editors
   });
 
-  it('invalidates on file watcher events, disposing unreferenced models', () => {
-    const { fs, watchers } = fakeFs();
+  it('invalidates on file watcher events if the file changed, disposing unreferenced models', async () => {
+    const { fs, watchers, versions } = fakeFs();
     const registry = new ModelRegistry(fs);
     const uri = fakeUri('/p.cpuprofile');
+    versions.set(uri.path, '1:100');
     const ref = registry.acquire(uri, 'cpuprofile', async () => fakeWorker());
     ref.dispose();
 
+    // stale event, e.g. for the write that created the profile
     watchers.get(uri.path)!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ref.model.isDisposed).to.equal(false);
+
+    versions.set(uri.path, '2:120');
+    watchers.get(uri.path)!();
+    await vi.advanceTimersByTimeAsync(0);
     expect(ref.model.isDisposed).to.equal(true);
     expect(watchers.size).to.equal(0);
     registry.acquire(uri, 'cpuprofile', async () => fakeWorker());

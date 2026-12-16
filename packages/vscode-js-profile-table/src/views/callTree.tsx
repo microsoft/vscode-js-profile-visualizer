@@ -37,6 +37,7 @@ import {
   commonStyles as styles,
   errorMessage,
   IconButton,
+  LoadError,
   LoadProgress,
   persisted,
   Segmented,
@@ -356,7 +357,9 @@ const CallTreeApp: FunctionComponent<{
       renderCells={renderCells}
       testId="call-tree"
       empty={
-        ready ? (
+        progress?.phase === 'error' ? (
+          <LoadError progress={progress} />
+        ) : ready ? (
           filter.current.expr ? (
             'No functions match the filter.'
           ) : (

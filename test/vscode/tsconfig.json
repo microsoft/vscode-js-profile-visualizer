@@ -1,0 +1,8 @@
+{
+  "extends": "../../scripts/tsconfig.json",
+  "include": ["suite", "web"],
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["mocha", "node"]
+  }
+}

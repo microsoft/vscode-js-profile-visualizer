@@ -1,0 +1,199 @@
+/*---------------------------------------------------------
+ * Copyright (C) Microsoft Corporation. All rights reserved.
+ *--------------------------------------------------------*/
+
+import { expect, Frame, Page, test } from '@playwright/test';
+
+const TABLE = 'ms-vscode.vscode-js-profile-table';
+const FLAME = 'ms-vscode.vscode-js-profile-flame';
+
+/** Console output of the workbench that's unrelated to the extensions under test. */
+const NOISE =
+  /githubcopilot|TAS request|CopilotCli|GitService|CloudSandbox|AgentHost|API proposal|ENOPRO|package\.nls\.json|Failed to load resource|extension\.js-debug\.startProfile/;
+
+interface IWatch {
+  /** Console errors and uncaught exceptions, from any frame or worker. */
+  errors: string[];
+  /** Content security policy violations. */
+  csp: string[];
+  /** Requests for the contents of each workspace file. */
+  reads: Map<string, number>;
+  /** Requests for each extension asset (worker script, wasm, ...). */
+  assets: Map<string, number>;
+}
+
+const bump = (m: Map<string, number>, key: string) => m.set(key, (m.get(key) ?? 0) + 1);
+
+const watch = (page: Page): IWatch => {
+  const w: IWatch = { errors: [], csp: [], reads: new Map(), assets: new Map() };
+  const onConsole = (type: string, text: string) => {
+    if (/Content Security Policy|Refused to/i.test(text)) {
+      w.csp.push(text);
+    } else if (type === 'error' && !NOISE.test(text)) {
+      w.errors.push(text);
+    }
+  };
+  page.on('console', m => onConsole(m.type(), m.text()));
+  page.on('pageerror', e => w.errors.push(e.message));
+  page.on('worker', worker => worker.on('console', m => onConsole(m.type(), m.text())));
+  page.on('request', r => {
+    const url = new URL(r.url());
+    const mount = /^\/static\/mount\/(.+)$/.exec(url.pathname);
+    if (mount && !url.search) {
+      bump(w.reads, decodeURIComponent(mount[1]));
+    }
+    const asset = /\/out\/([^/]+)$/.exec(url.pathname);
+    if (asset && /extensions/.test(url.pathname)) {
+      bump(w.assets, asset[1]);
+    }
+  });
+  return w;
+};
+
+const openWorkbench = async (page: Page) => {
+  await page.goto('/');
+  await expect(page.locator('.explorer-folders-view')).toBeVisible({ timeout: 60_000 });
+};
+
+/** Opens a workspace file from the explorer, with its default editor. */
+const openFile = async (page: Page, name: string) => {
+  await page.getByRole('treeitem', { name, exact: true }).dblclick();
+};
+
+/**
+ * Finds the content frame of a visible webview owned by the extension that
+ * shows an element with the test id. Webviews are nested iframes: the
+ * workbench's host frame (whose URL has the extension id) contains the
+ * frame with our document.
+ */
+const webview = async (page: Page, extensionId: string, testId: string, timeout = 60_000) => {
+  let found: Frame | undefined;
+  await expect
+    .poll(
+      async () => {
+        for (const f of page.frames()) {
+          if (
+            f.parentFrame()?.url().includes(`extensionId=${extensionId}`) &&
+            (await f
+              .getByTestId(testId)
+              .first()
+              .isVisible()
+              .catch(() => false))
+          ) {
+            found = f;
+            return true;
+          }
+        }
+        return false;
+      },
+      { timeout, message: `webview of ${extensionId} showing ${testId}` },
+    )
+    .toBe(true);
+  return found as Frame;
+};
+
+const expectClean = (w: IWatch) => {
+  expect(w.csp, 'CSP violations').toEqual([]);
+  expect(w.errors, 'console errors').toEqual([]);
+};
+
+test.describe('profile visualizers in VS Code for the web', () => {
+  for (const name of ['small.cpuprofile', 'small.heapprofile', 'issue183-crash.heapsnapshot']) {
+    test(`table renders ${name}`, async ({ page }) => {
+      const w = watch(page);
+      await openWorkbench(page);
+      await openFile(page, name);
+
+      const frame = await webview(page, TABLE, 'row');
+      expect(await frame.getByTestId('row').count()).toBeGreaterThan(5);
+      await expect(frame.locator('#shell')).toBeHidden();
+      await expect(frame.getByTestId('status')).not.toHaveClass(/error/);
+
+      // the model ran in a Web Worker, not in-process in the extension host
+      expect(w.assets.get('modelWorker.web.js')).toBe(1);
+      expect(w.assets.get('v8_profile_wasm_bg.wasm')).toBe(1);
+      expect(w.reads.get(name)).toBe(1);
+      expectClean(w);
+    });
+  }
+
+  for (const name of ['small.cpuprofile', 'small.heapprofile']) {
+    test(`flame button reopens ${name} without parsing it again`, async ({ page }) => {
+      const w = watch(page);
+      await openWorkbench(page);
+      await openFile(page, name);
+      const table = await webview(page, TABLE, 'row');
+
+      await table.getByTestId('open-flame').click();
+      const flame = await webview(page, FLAME, 'flame-chart');
+      await expect(flame.locator('#shell')).toBeHidden();
+      await expect(page.locator('.tab.active')).toContainText(name);
+
+      // one read of the file and one worker for both editors
+      expect(w.reads.get(name)).toBe(1);
+      expect(w.assets.get('modelWorker.web.js')).toBe(1);
+
+      // and back to the table
+      await flame.getByTestId('open-table').click();
+      await expect(page.locator('.tab.active')).toContainText(name);
+      await webview(page, TABLE, 'row');
+      expect(w.reads.get(name)).toBe(1);
+      expectClean(w);
+    });
+  }
+
+  test('heap snapshot retainers graph opens in the flame extension', async ({ page }) => {
+    const w = watch(page);
+    await openWorkbench(page);
+    await openFile(page, 'issue183-crash.heapsnapshot');
+    const table = await webview(page, TABLE, 'row');
+
+    // expand the first class group and show the graph of its first object
+    await table.getByTestId('row').first().getByTestId('twistie').click();
+    const node = table.locator('[role=treeitem][aria-level="2"]').first();
+    await node.hover();
+    await node.getByTestId('show-retainers-graph').click();
+
+    await webview(page, FLAME, 'retainer');
+    expect(w.reads.get('issue183-crash.heapsnapshot')).toBe(1);
+    expect(w.assets.get('modelWorker.web.js')).toBe(1);
+    expectClean(w);
+  });
+
+  for (const name of ['truncated.cpuprofile', 'truncated.heapsnapshot', 'garbage.heapprofile']) {
+    test(`shows an error for ${name}`, async ({ page }) => {
+      const w = watch(page);
+      await openWorkbench(page);
+      await openFile(page, name);
+
+      const frame = await webview(page, TABLE, 'table-view');
+      await expect(frame.getByTestId('status')).toHaveClass(/error/, { timeout: 30_000 });
+      await expect(frame.getByText('Could not load the profile').first()).toBeVisible();
+      await expect(frame.locator('.codicon-loading')).toHaveCount(0);
+      expect(w.csp).toEqual([]);
+    });
+  }
+
+  test('webviews use the workbench theme and fonts', async ({ page }) => {
+    await openWorkbench(page);
+    await openFile(page, 'small.cpuprofile');
+    const table = await webview(page, TABLE, 'row');
+
+    const style = await table.evaluate(() => {
+      const body = getComputedStyle(document.body);
+      const css = document.documentElement.style;
+      return {
+        themeKind: document.body.dataset.vscodeThemeKind,
+        background: body.backgroundColor,
+        editorBackground: css.getPropertyValue('--vscode-editor-background'),
+        fontFamily: body.fontFamily,
+        workbenchFont: css.getPropertyValue('--vscode-font-family'),
+        codiconLoaded: document.fonts.check('16px codicon'),
+      };
+    });
+    expect(style.themeKind).toBe('vscode-dark');
+    expect(style.editorBackground).not.toBe('');
+    expect(style.fontFamily.replace(/\s/g, '')).toBe(style.workbenchFont.replace(/\s/g, ''));
+    expect(style.codiconLoaded).toBe(true);
+  });
+});

@@ -24,7 +24,7 @@
     "vscode": "^1.74.0"
   },
   "scripts": {
-    "pack": "vsce package --yarn",
+    "pack": "vsce package --no-dependencies",
     "compile": "node ../../scripts/build.mjs --production --package=vscode-js-profile-flame",
     "watch": "node ../../scripts/build.mjs --watch --package=vscode-js-profile-flame"
   },

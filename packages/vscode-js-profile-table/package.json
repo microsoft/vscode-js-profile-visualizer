@@ -19,7 +19,7 @@
     }
   },
   "scripts": {
-    "pack": "vsce package --yarn",
+    "pack": "vsce package --no-dependencies",
     "compile": "node ../../scripts/build.mjs --production --package=vscode-js-profile-table",
     "watch": "node ../../scripts/build.mjs --watch --package=vscode-js-profile-table"
   },

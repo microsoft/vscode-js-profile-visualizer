@@ -53,8 +53,8 @@ const RelatedList: FunctionComponent<{
   const [focused, setFocused] = useState<string | undefined>();
   const format = (v: number) => formatValue(kind, v);
   const columns: IColumn[] = [
-    { id: 'self', label: 'Self', width: '120px', align: 'right' },
-    { id: 'total', label: 'Total', width: '120px', align: 'right' },
+    { id: 'self', label: 'Self', width: '150px', align: 'right' },
+    { id: 'total', label: 'Total', width: '150px', align: 'right' },
     { id: 'name', label: `${title}${rows ? ` (${rows.length})` : ''}`, width: 'minmax(0, 1fr)' },
   ];
 

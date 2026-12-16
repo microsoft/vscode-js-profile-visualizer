@@ -54,13 +54,6 @@ export class WorkerListeners {
   }
 }
 
-export const transferablesOf = (bytes: Uint8Array): ArrayBuffer[] =>
-  bytes.buffer instanceof ArrayBuffer &&
-  bytes.byteOffset === 0 &&
-  bytes.byteLength === bytes.buffer.byteLength
-    ? [bytes.buffer]
-    : [];
-
 /**
  * Transport that can be used immediately while the worker is still starting.
  * Messages are queued until the worker exists. If starting fails, listeners

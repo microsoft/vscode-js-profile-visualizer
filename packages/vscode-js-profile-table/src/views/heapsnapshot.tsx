@@ -30,6 +30,7 @@ import { TreeTable } from '../tree/TreeTable';
 import {
   commonStyles as styles,
   errorMessage,
+  LoadError,
   LoadProgress,
   persisted,
   SplitPane,
@@ -271,7 +272,7 @@ const HeapSnapshotApp: FunctionComponent<{
 
   const table = (
     <TreeTable<HeapItem>
-      rows={rows}
+      rows={progress?.phase === 'error' ? [] : rows}
       columns={heapColumns('Constructor', true)}
       treeColumn={0}
       label="Heap snapshot summary"
@@ -285,7 +286,9 @@ const HeapSnapshotApp: FunctionComponent<{
       renderCells={renderCells}
       testId="heap-tree"
       empty={
-        tree.rootsLoaded ? (
+        progress?.phase === 'error' ? (
+          <LoadError progress={progress} />
+        ) : tree.rootsLoaded ? (
           filter.current.expr ? (
             'No objects match the filter.'
           ) : (
