@@ -31,7 +31,7 @@
   "icon": "resources/logo.png",
   "activationEvents": [
     "onCommand:jsProfileVisualizer.heapsnapshot.flame.show",
-    "onWebviewPanel:jsProfileVisualizer.heapsnapshot.flame.show"
+    "onWebviewPanel:jsProfileVisualizer.heapsnapshot.flame"
   ],
   "contributes": {
     "customEditors": [
@@ -85,7 +85,7 @@
         },
         {
           "command": "extension.js-debug.startProfile",
-          "when": "view == vscode-js-profile-flame.realtime",
+          "when": "view == vscode-js-profile-flame.realtime && !isWeb",
           "group": "navigation@1"
         }
       ],

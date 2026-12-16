@@ -12,7 +12,7 @@ import {
   NodeType,
 } from 'vscode-js-profile-core/src/model/protocol';
 import { ColorClass, IFlameTheme, locationColor, readTheme } from '../flame/colors';
-import { h, icon } from '../flame/dom';
+import { h, icon, loadError } from '../flame/dom';
 import styles from '../flame/flame.css';
 import { formatPercent, formatValue } from '../flame/ticks';
 import rstyles from '../retainers/retainers.css';
@@ -105,7 +105,7 @@ const resolveIndex = async (client: IModelClient, consts: Record<string, unknown
  * the objects retaining it below. Click selects, double-click focuses a
  * subtree, and leaves can be expanded on demand.
  */
-export const mount: ViewMount = (container, client, _host, config) => {
+export const mount: ViewMount = (container, client, host, config) => {
   let disposed = false;
   let theme = readTheme();
   let totalSize = 1;
@@ -565,6 +565,12 @@ export const mount: ViewMount = (container, client, _host, config) => {
       } else {
         title.textContent = nodeName(tree.node);
         title.title = nodeName(tree.node);
+        // lets VS Code restore the panel after a reload
+        const state = host.getState<Record<string, unknown>>();
+        host.setState({
+          ...(state && typeof state === 'object' ? state : {}),
+          retainers: { uri: config.documentUri, index, name: tree.node.name },
+        });
         setStatus(
           `${graph.length} objects${
             graph.length >= MAX_NODES ? ' (capped)' : ''
@@ -574,7 +580,15 @@ export const mount: ViewMount = (container, client, _host, config) => {
       render();
     } catch (e) {
       hideShell();
-      setStatus(errorText(e), true);
+      const loadFailed = await client.ready.then(
+        () => false,
+        () => true,
+      );
+      if (loadFailed && !disposed) {
+        view.replaceChildren(loadError(errorText(e)));
+      } else {
+        setStatus(errorText(e), true);
+      }
     }
   };
 

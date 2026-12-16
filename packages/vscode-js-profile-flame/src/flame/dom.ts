@@ -2,6 +2,8 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
+import styles from './flame.css';
+
 type Child = Node | string | number | null | undefined | false;
 type Props = { [key: string]: unknown };
 
@@ -35,3 +37,12 @@ export const h = <K extends keyof HTMLElementTagNameMap>(
 /** A codicon. */
 export const icon = (name: string) =>
   h('i', { className: `codicon codicon-${name}`, 'aria-hidden': 'true' });
+
+/** Centered error shown in place of a view whose model failed to load. */
+export const loadError = (message: string) =>
+  h(
+    'div',
+    { className: styles.loadError, role: 'alert', 'data-testid': 'load-error' },
+    icon('error'),
+    h('span', {}, `Could not load the profile: ${message || 'unknown error'}`),
+  );

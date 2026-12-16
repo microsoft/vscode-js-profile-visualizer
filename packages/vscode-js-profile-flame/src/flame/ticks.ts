@@ -2,6 +2,8 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
+import { formatBytes } from 'vscode-js-profile-core/src/client/format';
+
 export type ValueUnit = 'time' | 'bytes';
 
 /** Rounds `raw` up to 1, 2 or 5 × 10^n. */
@@ -17,14 +19,14 @@ export const niceStep = (raw: number) => {
 
 const byteUnits = ['B', 'kB', 'MB', 'GB', 'TB'];
 
-/** Picks the display unit for a step: [divisor, suffix]. */
+/** Picks the display unit for a step: [divisor, suffix]. Bytes are 1000-based, like DevTools. */
 const unitFor = (unit: ValueUnit, step: number): [number, string] => {
   if (unit === 'bytes') {
     let i = 0;
-    while (i < byteUnits.length - 1 && step >= 1024 ** (i + 1)) {
+    while (i < byteUnits.length - 1 && step >= 1000 ** (i + 1)) {
       i++;
     }
-    return [1024 ** i, byteUnits[i]];
+    return [1000 ** i, byteUnits[i]];
   }
   if (step >= 1e5) {
     return [1e6, 's'];
@@ -36,13 +38,8 @@ const unitFor = (unit: ValueUnit, step: number): [number, string] => {
 };
 
 /** Tick step, in value units, for ticks at least `minPx` apart. */
-export const tickStep = (span: number, widthPx: number, minPx: number, unit: ValueUnit) => {
-  const raw = (span / Math.max(1, widthPx)) * minPx;
-  if (unit === 'bytes') {
-    const [div] = unitFor('bytes', raw);
-    return niceStep(raw / div) * div;
-  }
-  return niceStep(raw);
+export const tickStep = (span: number, widthPx: number, minPx: number) => {
+  return niceStep((span / Math.max(1, widthPx)) * minPx);
 };
 
 export interface ITicks {
@@ -51,14 +48,8 @@ export interface ITicks {
 }
 
 /** Values of the axis ticks visible in [start, end]. */
-export const getTicks = (
-  start: number,
-  end: number,
-  widthPx: number,
-  unit: ValueUnit,
-  minPx = 90,
-): ITicks => {
-  const step = tickStep(end - start, widthPx, minPx, unit);
+export const getTicks = (start: number, end: number, widthPx: number, minPx = 90): ITicks => {
+  const step = tickStep(end - start, widthPx, minPx);
   const values: number[] = [];
   const first = Math.ceil(start / step);
   for (let i = first; i * step <= end && values.length < 1000; i++) {
@@ -81,8 +72,7 @@ const preciseFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 
 /** Formats a value (a duration or a size) for display. */
 export const formatValue = (value: number, unit: ValueUnit) => {
   if (unit === 'bytes') {
-    const [div, suffix] = unitFor('bytes', Math.abs(value));
-    return `${(div === 1 ? numberFormat : preciseFormat).format(value / div)} ${suffix}`;
+    return formatBytes(value);
   }
   if (Math.abs(value) >= 1e6) {
     return `${preciseFormat.format(value / 1e6)}s`;

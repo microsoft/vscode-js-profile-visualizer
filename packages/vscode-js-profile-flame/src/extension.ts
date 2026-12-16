@@ -20,6 +20,46 @@ import { RealtimeWebviewProvider } from './realtimeWebviewProvider';
 
 const RETAINERS_VIEW_TYPE = 'jsProfileVisualizer.heapsnapshot.flame';
 
+/** Arguments of the retainers panel; the webview saves them in its state so it can be restored. */
+interface IRetainersPanelState {
+  uri: string;
+  index: number;
+  name: string;
+}
+
+const readRetainersState = (state: unknown): IRetainersPanelState | undefined => {
+  const s = (state as { retainers?: Partial<IRetainersPanelState> } | undefined)?.retainers;
+  return s && typeof s.uri === 'string' && typeof s.index === 'number'
+    ? { uri: s.uri, index: s.index, name: String(s.name ?? '') }
+    : undefined;
+};
+
+const retainersTitle = (name: string) => vscode.l10n.t('Memory Graph: {0}', name);
+
+const attachRetainersPanel = (
+  extensionUri: vscode.Uri,
+  panel: vscode.WebviewPanel,
+  { uri: rawUri, index, name }: IRetainersPanelState,
+) => {
+  // the model is shared with the table editor (if it's open), so this
+  // doesn't parse the snapshot again
+  const uri = vscode.Uri.parse(rawUri);
+  const ref = acquireModel(extensionUri, uri, 'heapsnapshot');
+  const webviewDisposable = attachModelWebview({
+    webview: panel.webview,
+    model: ref.model,
+    uri,
+    extensionUri,
+    bundle: 'heapsnapshot-client',
+    viewType: RETAINERS_VIEW_TYPE,
+    consts: { SNAPSHOT_INDEX: Number(index), SNAPSHOT_NAME: String(name) },
+  });
+  panel.onDidDispose(() => {
+    webviewDisposable.dispose();
+    ref.dispose();
+  });
+};
+
 export function activate(context: vscode.ExtensionContext) {
   const realtimeTracker = new RealtimeSessionTracker(context);
   const realtime = new RealtimeWebviewProvider(context.extensionUri, realtimeTracker);
@@ -48,42 +88,27 @@ export function activate(context: vscode.ExtensionContext) {
 
     vscode.commands.registerCommand(
       'jsProfileVisualizer.heapsnapshot.flame.show',
-      ({ uri: rawUri, index, name }: { uri: string; index: number; name: string }) => {
+      (args: IRetainersPanelState) => {
         const panel = vscode.window.createWebviewPanel(
           RETAINERS_VIEW_TYPE,
-          vscode.l10n.t('Memory Graph: {0}', name),
+          retainersTitle(args.name),
           vscode.ViewColumn.Beside,
-          {
-            enableScripts: true,
-            localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'out')],
-          },
+          { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'out')] },
         );
-
-        // the model is shared with the table editor (if it's open), so this
-        // doesn't parse the snapshot again
-        const uri = vscode.Uri.parse(rawUri);
-        const ref = acquireModel(extensionUri, uri, 'heapsnapshot');
-        const webviewDisposable = attachModelWebview({
-          webview: panel.webview,
-          model: ref.model,
-          uri,
-          extensionUri,
-          bundle: 'heapsnapshot-client',
-          viewType: RETAINERS_VIEW_TYPE,
-          consts: { SNAPSHOT_INDEX: Number(index), SNAPSHOT_NAME: String(name) },
-        });
-
-        panel.onDidDispose(() => {
-          webviewDisposable.dispose();
-          ref.dispose();
-        });
+        attachRetainersPanel(extensionUri, panel, args);
       },
     ),
 
-    // there's no state we actually need to serialize/deserialize, but register
-    // this so VS Code knows that it can
-    vscode.window.registerWebviewPanelSerializer('jsProfileVisualizer.heapsnapshot.flame.show', {
-      deserializeWebviewPanel() {
+    // restore retainers panels after a reload, from the state the webview saved
+    vscode.window.registerWebviewPanelSerializer(RETAINERS_VIEW_TYPE, {
+      deserializeWebviewPanel(panel, state: unknown) {
+        const saved = readRetainersState(state);
+        if (!saved) {
+          panel.dispose();
+          return Promise.resolve();
+        }
+        panel.title = retainersTitle(saved.name);
+        attachRetainersPanel(extensionUri, panel, saved);
         return Promise.resolve();
       },
     }),

@@ -87,19 +87,19 @@ describe('ticks', () => {
   });
 
   it('generates ticks at least minPx apart', () => {
-    const { step, values } = getTicks(0, 1_000_000, 1000, 'time', 100);
+    const { step, values } = getTicks(0, 1_000_000, 1000, 100);
     expect(step).toBe(100_000);
     expect(values[0]).toBe(0);
     expect(values.length).toBe(11);
-    const offset = getTicks(1234, 5678, 400, 'time', 100);
+    const offset = getTicks(1234, 5678, 400, 100);
     expect(offset.values.every(v => v >= 1234 && v <= 5678)).toBe(true);
     expect(offset.values[0] % offset.step).toBe(0);
   });
 
-  it('uses binary steps for bytes', () => {
-    const { step } = getTicks(0, 10 * 1024 * 1024, 1000, 'bytes', 100);
-    expect(step).toBe(1024 * 1024);
-    expect(formatTick(3 * 1024 * 1024, step, 'bytes')).toBe('3 MB');
+  it('uses decimal units for bytes', () => {
+    const { step } = getTicks(0, 10_000_000, 1000, 100);
+    expect(step).toBe(1_000_000);
+    expect(formatTick(3_000_000, step, 'bytes')).toBe('3 MB');
   });
 
   it('formats values', () => {
@@ -108,7 +108,7 @@ describe('ticks', () => {
     expect(formatTick(250, 50, 'time')).toBe('250µs');
     expect(formatValue(1234, 'time')).toBe('1.2ms');
     expect(formatValue(2_500_000, 'time')).toBe('2.5s');
-    expect(formatValue(1536, 'bytes')).toBe('1.5 kB');
+    expect(formatValue(40_320, 'bytes')).toBe('40.3 kB');
     expect(formatPercent(1, 3)).toBe('33%');
     expect(formatPercent(1, 400)).toBe('0.3%');
     expect(formatPercent(1, 1e6)).toBe('<0.1%');

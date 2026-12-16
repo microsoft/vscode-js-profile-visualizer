@@ -180,7 +180,7 @@ test('filter dims non-matching boxes', async ({ page }) => {
   await open(page, 'small.cpuprofile');
   const name = (await boxes(page)).find(b => b.depth === 2)!.name;
   await page.getByTestId('filter').fill(name);
-  await expect(page.getByTestId('status')).toContainText('matching');
+  await expect(page.getByTestId('filter-badge')).toContainText(/match/);
   await expect
     .poll(async () => {
       const all = await boxes(page, 1);
@@ -266,3 +266,27 @@ test('retainers view renders, selects and expands', async ({ page }) => {
   }
   expect(errors).toEqual([]);
 });
+
+for (const [name, kind] of [
+  ['corrupt.cpuprofile', 'cpu profile'],
+  ['corrupt.heapsnapshot', 'heap snapshot'],
+] as const) {
+  test(`a corrupt ${kind} shows a load error`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto('/?view=flame');
+    await page
+      .locator('input[type=file]')
+      .setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from('{"nodes": [') });
+    const error = page.getByTestId('load-error');
+    await expect(error).toBeVisible({ timeout: 30_000 });
+    await expect(error).toContainText('Could not load the profile');
+    const box = (await error.boundingBox())!;
+    const root = (await page.locator('#root').boundingBox())!;
+    // centered in the view
+    expect(Math.abs(box.y + box.height / 2 - (root.y + root.height / 2))).toBeLessThan(
+      root.height / 4,
+    );
+    expect(errors).toEqual([]);
+  });
+}

@@ -1213,7 +1213,7 @@ export class FlameChart {
     }
 
     // grid lines, extended all the way down (#102)
-    const ticks = getTicks(view.start, view.end, width, this.options.unit);
+    const ticks = getTicks(view.start, view.end, width);
     ctx.fillStyle = theme.grid;
     for (const t of ticks.values) {
       const x = Math.round((t - view.start) * scale * dpr) / dpr;

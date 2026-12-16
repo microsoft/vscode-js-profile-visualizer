@@ -5,11 +5,19 @@
 import { IMountedView, IVscodeHost, ViewMount } from 'vscode-js-profile-core/src/client/host';
 import { getOpenDocumentRequest } from 'vscode-js-profile-core/src/client/locations';
 import { hideShell } from 'vscode-js-profile-core/src/client/shell';
+import { formatCount } from 'vscode-js-profile-core/src/client/format';
+import {
+  compileQuery,
+  emptyQuery,
+  IQueryState,
+  QueryInput,
+} from 'vscode-js-profile-core/src/client/queryInput';
 import { FlameMode, ICallTreeInfo, QueryExpr } from 'vscode-js-profile-core/src/model/protocol';
-import { parseQuery, queryHelp, schemaForKind } from 'vscode-js-profile-core/src/ql';
+import { schemaForKind } from 'vscode-js-profile-core/src/ql';
+import { h as preact, render } from 'preact';
 import { classSwatch, ColorClass, colorClassNames, readTheme } from '../flame/colors';
 import { DetailsPanel } from '../flame/details';
-import { h, icon } from '../flame/dom';
+import { h, icon, loadError } from '../flame/dom';
 import styles from '../flame/flame.css';
 import { FlameChart, IFlameChartState } from '../flame/flameChart';
 import { IRange } from '../flame/viewport';
@@ -18,7 +26,7 @@ interface IPersistedState {
   mode?: FlameMode;
   view?: IRange;
   scrollTop?: number;
-  filter?: string;
+  query?: IQueryState;
 }
 
 const STATE_KEY = 'flame';
@@ -72,80 +80,65 @@ export const mountFlameChart: ViewMount = (container, client, host, config) => {
     status.classList.toggle(styles.error, isError);
   };
 
-  // filter
+  // filter, with the same query input as the table
   const schema = schemaForKind(kind);
-  const help = queryHelp(schema);
-  const filter = h('input', {
-    type: 'search',
-    className: styles.filter,
-    placeholder: 'Filter functions… (hover for syntax)',
-    title: help,
-    'aria-label': 'Filter',
-    'data-testid': 'filter',
-    spellcheck: 'false',
-  });
-  filter.value = persisted.filter ?? '';
-  let filterTimer: ReturnType<typeof setTimeout> | undefined;
+  let query: IQueryState = { ...emptyQuery, ...persisted.query };
   let filterToken = 0;
   let matchCount: number | undefined;
+  const filterHost = h('div', { className: styles.filterHost });
+  const renderFilter = () =>
+    render(
+      preact(QueryInput, {
+        schema,
+        initialValue: query,
+        placeholder: 'Filter functions',
+        badge:
+          matchCount !== undefined
+            ? `${formatCount(matchCount)} match${matchCount === 1 ? '' : 'es'}`
+            : undefined,
+        onChange: (next, expr) => {
+          query = next;
+          applyFilter(expr);
+        },
+      }),
+      filterHost,
+    );
+  filterHost.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') {
+      chart?.focus();
+      e.preventDefault();
+    }
+  });
 
   const statusSummary = () => {
-    if (!info) {
-      return;
-    }
-    if (matchCount !== undefined) {
-      setStatus(`${matchCount} matching function${matchCount === 1 ? '' : 's'}`);
-    } else {
-      setStatus(`${info.locations.functionName.length} functions`);
+    if (info) {
+      setStatus(`${formatCount(info.locations.functionName.length)} functions`);
     }
   };
 
-  const parseFilter = (): QueryExpr | null | undefined => {
+  const initialExpr = (): QueryExpr | null => {
     try {
-      const expr = parseQuery(filter.value, schema, { caseSensitive: false });
-      filter.classList.remove(styles.invalid);
-      filter.title = help;
-      return expr;
-    } catch (e) {
-      filter.classList.add(styles.invalid);
-      filter.title = errorText(e);
-      return undefined;
+      return compileQuery(query, schema);
+    } catch {
+      return null;
     }
   };
 
-  const applyFilter = async () => {
-    const expr = parseFilter();
-    if (expr === undefined) {
-      return;
-    }
+  const applyFilter = async (expr: QueryExpr | null) => {
     const token = ++filterToken;
-    writeState(host, { filter: filter.value });
+    writeState(host, { query });
     try {
       const result = await client.call('callTree.setFilter', expr);
       if (token !== filterToken || disposed) {
         return;
       }
       matchCount = expr ? result.matchCount : undefined;
-      statusSummary();
+      renderFilter();
       chart?.refreshData();
     } catch (e) {
       setStatus(errorText(e), true);
     }
   };
-
-  filter.addEventListener('input', () => {
-    clearTimeout(filterTimer);
-    filterTimer = setTimeout(applyFilter, 150);
-  });
-  filter.addEventListener('keydown', e => {
-    if (e.key === 'Enter') {
-      clearTimeout(filterTimer);
-      applyFilter();
-    } else if (e.key === 'ArrowDown') {
-      chart?.focus();
-      e.preventDefault();
-    }
-  });
 
   // mode toggle
   const modeButtons = new Map<FlameMode, HTMLButtonElement>();
@@ -204,7 +197,7 @@ export const mountFlameChart: ViewMount = (container, client, host, config) => {
   const toolbar = h(
     'div',
     { className: styles.toolbar },
-    filter,
+    filterHost,
     modes,
     h(
       'button',
@@ -220,7 +213,7 @@ export const mountFlameChart: ViewMount = (container, client, host, config) => {
     h(
       'span',
       { className: styles.iconButton, title: HELP, 'aria-label': HELP, tabindex: 0 },
-      icon('question'),
+      icon('info'),
     ),
     status,
     h('span', { className: styles.spacer }),
@@ -244,12 +237,14 @@ export const mountFlameChart: ViewMount = (container, client, host, config) => {
 
   const body = h('div', { className: styles.view }, toolbar);
   container.replaceChildren(body);
+  renderFilter();
 
   const start = async () => {
     // Filters are per webview, so (re)apply ours before the first query.
     // Calls are processed in order, so there's no need to wait for it.
-    const initialExpr = parseFilter();
-    const filterPromise = client.call('callTree.setFilter', initialExpr ?? null);
+    const expr = initialExpr();
+    const filterPromise = client.call('callTree.setFilter', expr);
+    filterPromise.catch(() => undefined); // reported by getInfo below
     const loaded = await client.call('callTree.getInfo');
     if (disposed) {
       return;
@@ -297,23 +292,29 @@ export const mountFlameChart: ViewMount = (container, client, host, config) => {
     body.append(details.element);
 
     const result = await filterPromise;
-    if (initialExpr) {
+    if (expr) {
       matchCount = result.matchCount;
+      renderFilter();
     }
     statusSummary();
   };
 
   start().catch(e => {
+    if (disposed) {
+      return;
+    }
     hideShell();
-    setStatus(errorText(e), true);
+    chart?.dispose();
+    chart = undefined;
+    body.replaceChildren(loadError(errorText(e)));
   });
 
   const mounted: IMountedView = {
     dispose: () => {
       disposed = true;
-      clearTimeout(filterTimer);
       themeObserver.disconnect();
       chart?.dispose();
+      render(null, filterHost);
     },
   };
   return mounted;
