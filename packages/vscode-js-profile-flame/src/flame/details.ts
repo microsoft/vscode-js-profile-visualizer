@@ -197,6 +197,7 @@ export class DetailsPanel {
       );
     });
 
+    const list = h('ol', { className: styles.stack, 'data-testid': 'stack-list' }, ...frames);
     const stack = details.stack.length
       ? [
           h(
@@ -204,11 +205,12 @@ export class DetailsPanel {
             { className: styles.stackTitle },
             `Stack · ${details.stack.length} frames · click a frame to select it`,
           ),
-          h('ol', { className: styles.stack }, ...frames),
+          list,
         ]
       : [];
 
-    const scroll = this.element.scrollTop;
+    const previousList = this.element.querySelector<HTMLElement>(`.${styles.stack}`);
+    const scroll = previousList?.scrollTop ?? 0;
     const sameBox = this.shownBoxId === details.boxId;
     this.element.replaceChildren(
       h('div', { className: styles.detailsTop }, header, stats),
@@ -217,10 +219,26 @@ export class DetailsPanel {
     this.element.hidden = false;
     this.shownBoxId = details.boxId;
     if (sameBox) {
-      this.element.scrollTop = scroll;
+      list.scrollTop = scroll;
     } else {
-      const current = this.element.querySelector('[aria-current="true"]');
-      current?.scrollIntoView({ block: 'nearest' });
+      const current = list.querySelector<HTMLElement>('[aria-current="true"]');
+      if (current) {
+        scrollWithin(list, current);
+      }
     }
   }
 }
+
+/**
+ * Scrolls `container` (only) so `child` is visible, like `block: 'nearest'`.
+ * `scrollIntoView` would also scroll the panel and the document.
+ */
+export const scrollWithin = (container: HTMLElement, child: HTMLElement) => {
+  const c = container.getBoundingClientRect();
+  const r = child.getBoundingClientRect();
+  if (r.top < c.top) {
+    container.scrollTop -= c.top - r.top;
+  } else if (r.bottom > c.bottom) {
+    container.scrollTop += r.bottom - c.bottom;
+  }
+};

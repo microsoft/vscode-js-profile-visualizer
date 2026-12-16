@@ -352,7 +352,7 @@ export const mount: ViewMount = (container, client, host, config) => {
       h('div', { className: styles.stackTitle }, 'Retainer path · click to select'),
       h(
         'ol',
-        { className: rstyles.path },
+        { className: `${styles.stack} ${rstyles.path}` },
         ...path.map(p =>
           h(
             'li',

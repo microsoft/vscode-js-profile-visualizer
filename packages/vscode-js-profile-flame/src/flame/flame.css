@@ -232,18 +232,18 @@
 /* details panel */
 
 .details {
+  display: flex;
+  flex-direction: column;
   flex-shrink: 0;
   max-height: min(40%, 320px);
-  overflow: auto;
+  overflow: hidden;
   border-top: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
   background: var(--vscode-sideBar-background, var(--vscode-editor-background));
   font-size: 12px;
 }
 
 .detailsTop {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  flex-shrink: 0;
   background: var(--vscode-sideBar-background, var(--vscode-editor-background));
 }
 
@@ -295,6 +295,7 @@
 }
 
 .stackTitle {
+  flex-shrink: 0;
   padding: 4px 8px 2px;
   font-size: 11px;
   text-transform: uppercase;
@@ -303,6 +304,9 @@
 }
 
 .stack {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
   list-style: none;
   margin: 0;
   padding: 0 0 4px;

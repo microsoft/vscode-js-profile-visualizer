@@ -290,3 +290,25 @@ for (const [name, kind] of [
     expect(errors).toEqual([]);
   });
 }
+
+test('only the stack list scrolls to the selected frame', async ({ page }) => {
+  await open(page, 'tsc-large.cpuprofile');
+  const deep = (await boxes(page, 10)).sort((a, b) => b.depth - a.depth)[0];
+  await page.mouse.click(center(deep).x, center(deep).y);
+  await expect(page.getByTestId('stack-frame').last()).toHaveAttribute('aria-current', 'true');
+  const layout = await page.evaluate(() => {
+    const panel = document.querySelector('[data-testid=details]')!;
+    const list = panel.querySelector('[data-testid=stack-list]')!;
+    const title = list.previousElementSibling!.getBoundingClientRect();
+    const current = list.querySelector('[aria-current=true]')!.getBoundingClientRect();
+    const l = list.getBoundingClientRect();
+    return {
+      panelScroll: panel.scrollTop,
+      listScroll: list.scrollTop,
+      titleVisible: title.top >= panel.getBoundingClientRect().top && title.bottom <= l.top + 0.5,
+      currentVisible: current.top >= l.top - 0.5 && current.bottom <= l.bottom + 0.5,
+    };
+  });
+  expect(layout).toMatchObject({ panelScroll: 0, titleVisible: true, currentVisible: true });
+  expect(layout.listScroll).toBeGreaterThan(0);
+});
