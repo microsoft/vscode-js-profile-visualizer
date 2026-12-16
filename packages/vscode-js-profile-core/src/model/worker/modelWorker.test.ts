@@ -6,7 +6,14 @@ import { describe, expect, it } from 'vitest';
 import { ModelClient } from '../client';
 import type { QueryExpr, WorkerInboundMessage } from '../protocol';
 import type { IInitializedWasm } from '../wasm';
-import { ClientFilters, collectTransferables, ModelWorker } from './modelWorker';
+import {
+  ClientFilters,
+  collectTransferables,
+  IModelWorkerEnv,
+  ModelWorker,
+  shouldStreamParse,
+  STREAMING_CPU_PROFILE_THRESHOLD,
+} from './modelWorker';
 
 const decode = (b: Uint8Array) => new TextDecoder().decode(b);
 
@@ -40,15 +47,28 @@ const fakeWasm = (): IInitializedWasm => {
           // no-op
         }
       },
+      CpuProfileParser: class {
+        private chunks: string[] = [];
+        write(chunk: Uint8Array) {
+          this.chunks.push(decode(chunk));
+        }
+        finish() {
+          return callTree(`cpu-stream:${this.chunks.join('|')}`);
+        }
+        free() {
+          // no-op
+        }
+      },
     } as unknown as IInitializedWasm['api'],
   };
 };
 
-const setup = () => {
+const setup = (env: Partial<IModelWorkerEnv> = {}) => {
   const listeners = new Set<(m: unknown) => void>();
   const worker = new ModelWorker({
     post: m => setTimeout(() => listeners.forEach(l => l(m))),
     loadWasm: async () => fakeWasm(),
+    ...env,
   });
   const send = (m: WorkerInboundMessage) => worker.handle(m);
   const transport = {
@@ -200,5 +220,61 @@ describe('per-client filters', () => {
     const before = calls.length;
     await table.call('callTree.getInfo');
     expect(calls.length).to.equal(before);
+  });
+});
+
+describe('streaming call tree parsing', () => {
+  it('streams heap snapshots always, and CPU profiles only when known to be large', () => {
+    const big = STREAMING_CPU_PROFILE_THRESHOLD + 1;
+    expect(shouldStreamParse('heapsnapshot', undefined)).to.equal(true);
+    expect(shouldStreamParse('cpuprofile', big)).to.equal(true);
+    expect(shouldStreamParse('cpuprofile', STREAMING_CPU_PROFILE_THRESHOLD)).to.equal(false);
+    expect(shouldStreamParse('cpuprofile', undefined)).to.equal(false);
+    expect(shouldStreamParse('heapprofile', big)).to.equal(false);
+  });
+
+  const info = async (env: Partial<IModelWorkerEnv>, open: WorkerInboundMessage) => {
+    const { send, transport } = setup({ streamThreshold: 4, ...env });
+    const client = new ModelClient('cpuprofile', transport);
+    send(open);
+    return client.call('callTree.getInfo');
+  };
+  const enc = (s: string) => new TextEncoder().encode(s);
+
+  it('picks the parser by the size of transferred bytes', async () => {
+    expect(await info({}, { type: 'open', kind: 'cpuprofile', bytes: enc('abc') })).to.deep.equal({
+      source: 'cpu:abc',
+    });
+    expect(
+      await info({}, { type: 'open', kind: 'cpuprofile', bytes: enc('abcdef') }),
+    ).to.deep.equal({ source: 'cpu-stream:abcdef' });
+    expect(
+      await info({}, { type: 'open', kind: 'heapprofile', bytes: enc('abcdef') }),
+    ).to.deep.equal({ source: 'heap:abcdef' });
+  });
+
+  it('streams large files from disk chunk by chunk', async () => {
+    const pulled: string[] = [];
+    const openFile = async () => ({
+      size: 6,
+      chunks: (async function* () {
+        for (const c of ['ab', 'cd', 'ef']) {
+          pulled.push(c);
+          yield enc(c);
+        }
+      })(),
+    });
+    expect(
+      await info({ openFile }, { type: 'open', kind: 'cpuprofile', path: '/p' }),
+    ).to.deep.equal({ source: 'cpu-stream:ab|cd|ef' });
+    expect(pulled).to.deep.equal(['ab', 'cd', 'ef']);
+
+    // small files are concatenated and parsed whole
+    expect(
+      await info(
+        { openFile, streamThreshold: 100 },
+        { type: 'open', kind: 'cpuprofile', path: '/p' },
+      ),
+    ).to.deep.equal({ source: 'cpu:abcdef' });
   });
 });

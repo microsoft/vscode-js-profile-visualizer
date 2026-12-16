@@ -33,7 +33,16 @@ export interface IV8ProfileWasm {
     fromCpuProfile(bytes: Uint8Array): ICallTreeModelWasm;
     fromHeapProfile(bytes: Uint8Array): ICallTreeModelWasm;
   };
+  /** Streaming parsers. `finish()` consumes the parser; both methods throw on malformed input. */
+  CpuProfileParser: new () => IStreamingParserWasm<ICallTreeModelWasm>;
+  HeapProfileParser: new () => IStreamingParserWasm<ICallTreeModelWasm>;
   HeapSnapshotParser: new () => IHeapSnapshotParserWasm;
+}
+
+export interface IStreamingParserWasm<T> {
+  write(chunk: Uint8Array): void;
+  finish(): T;
+  free(): void;
 }
 
 export interface IInitializedWasm {

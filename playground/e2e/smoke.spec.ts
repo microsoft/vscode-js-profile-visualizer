@@ -74,3 +74,19 @@ test('starts the model worker from a blob when assets are cross-origin', async (
   });
   expect(direct).toBe('SecurityError');
 });
+
+test('streams CPU profiles larger than 32MB into the model', async ({ page, request }) => {
+  // generated with `node fixtures/generate.mjs huge-cpu --copies 3` in vscode-v8-heap-tools
+  const { fixtures } = (await (await request.get('/fixtures/')).json()) as {
+    fixtures: { name: string; size: number }[];
+  };
+  const huge = fixtures.find(f => f.name === 'huge.cpuprofile');
+  test.skip(!huge || huge.size <= 32 * 1024 * 1024, 'huge.cpuprofile fixture not generated');
+
+  const logs: string[] = [];
+  page.on('worker', w => w.on('console', m => logs.push(m.text())));
+  await page.goto('/?fixture=huge.cpuprofile&view=table');
+  await expect(page.getByTestId('row').first()).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('status')).not.toHaveClass(/error/);
+  expect(logs.some(l => /streaming parse of a cpuprofile/.test(l))).toBe(true);
+});

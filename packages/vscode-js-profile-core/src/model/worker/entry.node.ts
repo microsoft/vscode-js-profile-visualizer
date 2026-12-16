@@ -22,12 +22,11 @@ const worker = new ModelWorker({
     initWasm(
       source && typeof source !== 'string' ? source : readFileSync(join(__dirname, WASM_FILE_NAME)),
     ),
-  readFile: async (path, onChunk) => {
-    const { size } = await stat(path);
-    for await (const chunk of createReadStream(path, { highWaterMark: 4 * 1024 * 1024 })) {
-      onChunk(chunk as Buffer, size);
-    }
-  },
+  openFile: async path => ({
+    size: (await stat(path)).size,
+    // async iteration pauses the stream while the parser consumes each chunk
+    chunks: createReadStream(path, { highWaterMark: 4 * 1024 * 1024 }),
+  }),
 });
 
 port.on('message', message => worker.handle(message));

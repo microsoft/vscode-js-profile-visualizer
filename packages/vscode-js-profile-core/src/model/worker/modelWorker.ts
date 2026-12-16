@@ -52,11 +52,37 @@ export interface IModelWorkerEnv {
   /** Loads and instantiates the wasm module. */
   loadWasm(source: WasmSource | undefined): Promise<IInitializedWasm>;
   /**
-   * Streams a file from disk (Node only). Calls `onChunk` for each chunk,
-   * with the total file size.
+   * Opens a file on disk for streaming (Node only). Chunks should be read
+   * with backpressure, so a file is never buffered entirely unless needed.
    */
-  readFile?(path: string, onChunk: (chunk: Uint8Array, size: number) => void): Promise<void>;
+  openFile?(path: string): Promise<IDocumentSource>;
+  /** Overrides {@link STREAMING_CPU_PROFILE_THRESHOLD}, for tests. */
+  streamThreshold?: number;
 }
+
+export interface IDocumentSource {
+  /** Total size in bytes, if known. */
+  size?: number;
+  /** The whole contents, if already in memory. */
+  whole?: Uint8Array;
+  chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
+}
+
+/**
+ * CPU profiles larger than this are fed to the streaming parser, which needs
+ * ~0.5x the file size in wasm memory rather than ~2x, but is ~1.3x slower.
+ */
+export const STREAMING_CPU_PROFILE_THRESHOLD = 32 * 1024 * 1024;
+
+/**
+ * Whether to parse incrementally. Heap snapshots always are; CPU profiles when
+ * they're known to be large; heap profiles (small in practice) never.
+ */
+export const shouldStreamParse = (
+  kind: DocumentKind,
+  size: number | undefined,
+  threshold = STREAMING_CPU_PROFILE_THRESHOLD,
+) => kind === 'heapsnapshot' || (kind === 'cpuprofile' && size !== undefined && size > threshold);
 
 type LoadedModel =
   | { kind: 'cpuprofile' | 'heapprofile'; model: ICallTreeModelWasm }
@@ -169,60 +195,49 @@ export class ModelWorker {
     this.env.post(p);
   }
 
-  /** Yields the contents of the document in chunks, reporting progress. */
-  private async *chunks(msg: IWorkerOpenMessage, phase: IModelLoadProgress['phase']) {
-    let read = 0;
-    const report = (size: number | undefined) =>
-      this.progress(
-        { type: 'modelProgress', phase, progress: size ? Math.min(1, read / size) : -1 },
-        true,
-      );
-
+  /** Resolves where the document's contents come from, and its size if known. */
+  private async source(msg: IWorkerOpenMessage): Promise<IDocumentSource> {
     if (msg.bytes) {
       const bytes = msg.bytes;
-      for (let i = 0; i < bytes.length; i += FEED_CHUNK) {
-        const chunk = bytes.subarray(i, i + FEED_CHUNK);
-        read += chunk.length;
-        yield chunk;
-        report(bytes.length);
-      }
-    } else if (this.stream) {
-      for await (const chunk of this.stream) {
-        read += chunk.length;
-        yield chunk;
-        report(msg.size);
-      }
-    } else if (msg.path !== undefined) {
-      if (!this.env.readFile) {
+      return {
+        size: bytes.length,
+        whole: bytes,
+        chunks: (function* () {
+          for (let i = 0; i < bytes.length; i += FEED_CHUNK) {
+            yield bytes.subarray(i, i + FEED_CHUNK);
+          }
+        })(),
+      };
+    }
+    if (this.stream) {
+      return { size: msg.size, chunks: this.stream };
+    }
+    if (msg.path !== undefined) {
+      if (!this.env.openFile) {
         throw new Error('Reading files from disk is not supported in this environment');
       }
+      return this.env.openFile(msg.path);
+    }
+    throw new Error('No document contents provided');
+  }
 
-      // adapt the push-based reader into a pull-based iterator
-      const queue = new ChunkQueue();
-      let size: number | undefined;
-      let error: unknown;
-      this.env
-        .readFile(msg.path, (chunk, s) => {
-          size = s;
-          queue.push(chunk);
-        })
-        .then(
-          () => queue.end(),
-          e => {
-            error = e ?? new Error('Failed to read file');
-            queue.end();
-          },
-        );
-      for await (const chunk of queue) {
-        read += chunk.length;
-        yield chunk;
-        report(size);
-      }
-      if (error) {
-        throw error;
-      }
-    } else {
-      throw new Error('No document contents provided');
+  /** Yields the chunks, reporting progress as they're consumed. */
+  private async *withProgress(
+    source: IDocumentSource,
+    phase: IModelLoadProgress['phase'],
+  ): AsyncGenerator<Uint8Array> {
+    let read = 0;
+    for await (const chunk of source.chunks) {
+      read += chunk.length;
+      yield chunk;
+      this.progress(
+        {
+          type: 'modelProgress',
+          phase,
+          progress: source.size ? Math.min(1, read / source.size) : -1,
+        },
+        true,
+      );
     }
   }
 
@@ -230,12 +245,21 @@ export class ModelWorker {
     this.progress({ type: 'modelProgress', phase: 'reading', progress: 0 });
     const wasm = await this.env.loadWasm(msg.wasm);
     this.memory = wasm.memory;
+    const source = await this.source(msg);
 
-    if (msg.kind === 'heapsnapshot') {
-      // snapshots can be huge, so feed them to the parser incrementally
-      const parser = new wasm.api.HeapSnapshotParser();
+    if (shouldStreamParse(msg.kind, source.size, this.env.streamThreshold)) {
+      if (msg.kind !== 'heapsnapshot') {
+        console.info(
+          `[js-profile-visualizer] streaming parse of a ${msg.kind} (${source.size} bytes)`,
+        );
+      }
+      // feed the parser incrementally, never holding the whole file in memory
+      const parser =
+        msg.kind === 'heapsnapshot'
+          ? new wasm.api.HeapSnapshotParser()
+          : new wasm.api.CpuProfileParser();
       try {
-        for await (const chunk of this.chunks(msg, 'parsing')) {
+        for await (const chunk of this.withProgress(source, 'parsing')) {
           parser.write(chunk);
         }
       } catch (e) {
@@ -244,23 +268,26 @@ export class ModelWorker {
       }
 
       this.progress({ type: 'modelProgress', phase: 'indexing', progress: -1 });
-      return { kind: 'heapsnapshot', model: parser.finish() };
+      const model = parser.finish();
+      return msg.kind === 'heapsnapshot'
+        ? { kind: 'heapsnapshot', model: model as IHeapSnapshotWasm }
+        : { kind: msg.kind, model: model as ICallTreeModelWasm };
     }
 
-    const bytes = await this.readAll(msg);
+    if (msg.kind === 'heapsnapshot') {
+      throw new Error('unreachable: heap snapshots are always streamed');
+    }
+
+    const bytes = source.whole ?? (await this.readAll(source));
     this.progress({ type: 'modelProgress', phase: 'parsing', progress: -1 });
     const model = callTreeFactory(msg.kind, wasm)(bytes);
     return { kind: msg.kind, model };
   }
 
-  private async readAll(msg: IWorkerOpenMessage) {
-    if (msg.bytes) {
-      return msg.bytes;
-    }
-
+  private async readAll(source: IDocumentSource) {
     const parts: Uint8Array[] = [];
     let length = 0;
-    for await (const chunk of this.chunks(msg, 'reading')) {
+    for await (const chunk of this.withProgress(source, 'reading')) {
       parts.push(chunk);
       length += chunk.length;
     }
@@ -277,7 +304,6 @@ export class ModelWorker {
     }
     return bytes;
   }
-
   private async request(req: ModelRequest) {
     try {
       if (!this.model) {
