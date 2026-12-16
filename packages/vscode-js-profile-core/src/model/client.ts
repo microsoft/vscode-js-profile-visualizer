@@ -22,6 +22,8 @@ export interface IMessageTransport {
 
 export class ModelError extends Error {}
 
+let subClientCounter = 0;
+
 const isMessage = <T extends { type: string }>(m: unknown, type: T['type']): m is T =>
   !!m && typeof m === 'object' && (m as { type?: unknown }).type === type;
 
@@ -62,16 +64,52 @@ export class ModelClient implements IModelClient {
     method: K,
     ...args: ModelArgs<K>
   ): Promise<ModelResult<K>> {
+    return this.callAs(undefined, method, args);
+  }
+
+  /**
+   * Calls a method on behalf of the given client. Each client has its own
+   * filter in the worker (see `ModelRequest.clientId`).
+   */
+  public callAs<K extends ModelMethodName>(
+    clientId: string | undefined,
+    method: K,
+    args: ModelArgs<K>,
+  ): Promise<ModelResult<K>> {
     if (this.disposed) {
       return Promise.reject(new ModelError('Model client was disposed'));
     }
 
     const id = ++this.nextId;
-    const request: ModelRequest<K> = { type: 'modelRequest', id, method, args };
+    const request: ModelRequest<K> = { type: 'modelRequest', id, method, args, clientId };
     return new Promise<ModelResult<K>>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
       this.transport.post(request);
     });
+  }
+
+  /** Tells the worker to forget the client's state. Only meaningful when talking to a worker. */
+  public releaseClient(clientId: string) {
+    if (!this.disposed) {
+      this.transport.post({ type: 'releaseClient', clientId });
+    }
+  }
+
+  /**
+   * Creates an {@link IModelClient} sharing this connection, whose requests
+   * carry a fresh client id (so it gets its own filter). Dispose it to release
+   * the id in the worker.
+   */
+  public createSubClient(): IModelClient & { readonly clientId: string; dispose(): void } {
+    const clientId = `client-${++subClientCounter}`;
+    return {
+      clientId,
+      kind: this.kind,
+      ready: this.ready,
+      call: (method, ...args) => this.callAs(clientId, method, args),
+      onProgress: listener => this.onProgress(listener),
+      dispose: () => this.releaseClient(clientId),
+    };
   }
 
   public onProgress(listener: (p: IModelLoadProgress) => void) {

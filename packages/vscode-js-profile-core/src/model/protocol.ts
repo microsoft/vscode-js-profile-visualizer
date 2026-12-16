@@ -418,6 +418,13 @@ export interface ModelRequest<K extends ModelMethodName = ModelMethodName> {
   id: number;
   method: K;
   args: ModelArgs<K>;
+  /**
+   * Identifies the connection the request belongs to. The worker keeps a
+   * separate `setFilter` filter per client. Set by the extension host for
+   * webview requests (webviews can't choose it); requests without an id share
+   * the default client, which has no filter unless it sets one.
+   */
+  clientId?: string;
 }
 
 export interface ModelResponse<K extends ModelMethodName = ModelMethodName> {
@@ -479,10 +486,17 @@ export interface IWorkerEndMessage {
   type: 'end';
 }
 
+/** Tells the worker a client disconnected, so it can forget its filter. */
+export interface IWorkerReleaseClientMessage {
+  type: 'releaseClient';
+  clientId: string;
+}
+
 export type WorkerInboundMessage =
   | IWorkerOpenMessage
   | IWorkerChunkMessage
   | IWorkerEndMessage
+  | IWorkerReleaseClientMessage
   | ModelRequest;
 
 export type WorkerOutboundMessage = ModelResponse | IModelLoadProgress;

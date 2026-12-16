@@ -6,6 +6,7 @@ import type { IVscodeHost, IMountedView, ViewMount } from 'vscode-js-profile-cor
 import { bindShell } from 'vscode-js-profile-core/src/client/shell';
 import { shellCss, shellHtml } from 'vscode-js-profile-core/src/common/shell';
 import type { IWebviewConfig } from 'vscode-js-profile-core/src/common/types';
+import type { ModelClient } from 'vscode-js-profile-core/src/model/client';
 import type { DocumentKind } from 'vscode-js-profile-core/src/model/protocol';
 import * as flameCpu from 'vscode-js-profile-flame/src/views/cpu';
 import * as flameHeap from 'vscode-js-profile-flame/src/views/heap';
@@ -45,6 +46,7 @@ const state = {
   kind: undefined as DocumentKind | undefined,
   model: undefined as IPlaygroundModel | undefined,
   mounted: undefined as IMountedView | void,
+  viewClient: undefined as ReturnType<ModelClient['createSubClient']> | undefined,
   consts: {} as Record<string, unknown>,
 };
 
@@ -174,6 +176,8 @@ const mountView = () => {
   if (state.mounted) {
     state.mounted.dispose();
   }
+  state.viewClient?.dispose();
+  state.viewClient = undefined;
   root.replaceChildren();
   const { model, kind, name } = state;
   if (!model || !kind) {
@@ -188,7 +192,9 @@ const mountView = () => {
     consts: state.consts,
   };
   log(`mount ${state.view}/${kind}`, config.consts);
-  state.mounted = views[state.view][kind](root, model.client, host, config);
+  // like each webview in VS Code, each mounted view gets its own client (and filter)
+  state.viewClient = model.client.createSubClient();
+  state.mounted = views[state.view][kind](root, state.viewClient, host, config);
 };
 
 const setView = (view: ViewName, consts: Record<string, unknown>) => {

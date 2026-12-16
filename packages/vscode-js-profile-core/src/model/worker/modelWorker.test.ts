@@ -4,9 +4,9 @@
 
 import { describe, expect, it } from 'vitest';
 import { ModelClient } from '../client';
-import type { WorkerInboundMessage } from '../protocol';
+import type { QueryExpr, WorkerInboundMessage } from '../protocol';
 import type { IInitializedWasm } from '../wasm';
-import { collectTransferables, ModelWorker } from './modelWorker';
+import { ClientFilters, collectTransferables, ModelWorker } from './modelWorker';
 
 const decode = (b: Uint8Array) => new TextDecoder().decode(b);
 
@@ -115,5 +115,90 @@ describe('collectTransferables', () => {
       memory,
     );
     expect(result).to.deep.equal([whole.buffer]);
+  });
+});
+
+describe('per-client filters', () => {
+  const exprA: QueryExpr = { type: 'text', value: 'a', regex: false, caseSensitive: false };
+  const exprB: QueryExpr = { type: 'text', value: 'b', regex: false, caseSensitive: false };
+
+  /** Mock model with a single active filter, like the Rust models. */
+  const mockModel = () => {
+    const calls: (QueryExpr | null)[] = [];
+    let active: QueryExpr | null = null;
+    return {
+      calls,
+      model: {
+        setFilter: (f: QueryExpr | null) => {
+          calls.push(f);
+          active = f;
+          return { matchCount: f ? 1 : 0 };
+        },
+        getChildren: () => active,
+        getInfo: () => active,
+      },
+    };
+  };
+
+  it('re-applies a client filter only when another one is active', () => {
+    const { model, calls } = mockModel();
+    const filters = new ClientFilters();
+
+    filters.setFilter(model, 'a', exprA);
+    filters.ensure(model, 'a');
+    expect(calls).to.deep.equal([exprA]); // no-op when already applied
+
+    filters.setFilter(model, 'b', exprB);
+    filters.ensure(model, 'a');
+    filters.ensure(model, 'a');
+    expect(calls).to.deep.equal([exprA, exprB, exprA]);
+
+    filters.ensure(model, 'host'); // clients without a filter run unfiltered
+    filters.ensure(model, 'other');
+    expect(calls).to.deep.equal([exprA, exprB, exprA, null]);
+
+    // equal expressions from different clients don't re-filter
+    filters.setFilter(model, 'c', { ...exprB });
+    filters.ensure(model, 'b');
+    expect(calls).to.deep.equal([exprA, exprB, exprA, null, exprB]);
+
+    filters.release('b');
+    filters.ensure(model, 'b');
+    expect(calls[calls.length - 1]).to.equal(null);
+  });
+
+  it('applies the requesting client filter in the worker', async () => {
+    const { model, calls } = mockModel();
+    const listeners = new Set<(m: unknown) => void>();
+    const worker = new ModelWorker({
+      post: m => setTimeout(() => listeners.forEach(l => l(m))),
+      loadWasm: async () => {
+        const wasm = fakeWasm();
+        wasm.api.CallTreeModel.fromCpuProfile = () =>
+          ({ ...model, free: () => undefined }) as never;
+        return wasm;
+      },
+    });
+    const client = new ModelClient('cpuprofile', {
+      post: m => worker.handle(m as WorkerInboundMessage),
+      onMessage: l => {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      },
+    });
+    worker.handle({ type: 'open', kind: 'cpuprofile', bytes: new Uint8Array() });
+
+    const table = client.createSubClient();
+    const flame = client.createSubClient();
+    await table.call('callTree.setFilter', exprA);
+    await flame.call('callTree.setFilter', exprB);
+    const args = [0, -1, 0, 0, 10] as const;
+    expect(await table.call('callTree.getChildren', ...args)).to.deep.equal(exprA);
+    expect(await flame.call('callTree.getChildren', ...args)).to.deep.equal(exprB);
+    expect(await client.call('callTree.getChildren', ...args)).to.equal(null);
+    // filter-independent methods don't switch filters
+    const before = calls.length;
+    await table.call('callTree.getInfo');
+    expect(calls.length).to.equal(before);
   });
 });

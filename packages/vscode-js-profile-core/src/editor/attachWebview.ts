@@ -53,11 +53,15 @@ export const attachModelWebview = ({
 
   disposables.push({ dispose: model.onProgress(post) });
 
+  // each webview gets its own client id, and so its own filter in the worker
+  const client = model.createSubClient();
+  disposables.push(client);
+
   const handleModelRequest = async (req: ModelRequest) => {
     let response: ModelResponse;
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const ok = await (model.call as any)(
+      const ok = await (client.call as any)(
         req.method,
         ...(Array.isArray(req.args) ? req.args : []),
       );

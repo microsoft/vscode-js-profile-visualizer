@@ -9,6 +9,8 @@ import type {
   IModelLoadProgress,
   IWorkerOpenMessage,
   ModelRequest,
+  ModelResponse,
+  QueryExpr,
   WasmSource,
   WorkerInboundMessage,
   WorkerOutboundMessage,
@@ -110,6 +112,7 @@ export class ModelWorker {
   private lastProgressAt = 0;
   private crashed?: string;
   private whenOpened: (() => void)[] = [];
+  private readonly filters = new ClientFilters();
 
   constructor(private readonly env: IModelWorkerEnv) {}
 
@@ -144,6 +147,9 @@ export class ModelWorker {
         return;
       case 'modelRequest':
         this.request(message);
+        return;
+      case 'releaseClient':
+        this.filters.release(String(message.clientId));
         return;
     }
   }
@@ -299,10 +305,20 @@ export class ModelWorker {
       }
 
       const args: unknown[] = Array.isArray(req.args) ? req.args : [];
+      const clientId = typeof req.clientId === 'string' ? req.clientId : '';
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const ok = (target as any)[name](...args);
+      const model = target as any;
+      let ok: unknown;
+      if (name === 'setFilter') {
+        ok = this.filters.setFilter(model, clientId, (args[0] ?? null) as QueryExpr | null);
+      } else {
+        if (!filterIndependentMethods.has(name)) {
+          this.filters.ensure(model, clientId);
+        }
+        ok = model[name](...args);
+      }
       this.env.post(
-        { type: 'modelResponse', id: req.id, result: { ok } },
+        { type: 'modelResponse', id: req.id, result: { ok } } as ModelResponse,
         collectTransferables(ok, this.memory),
       );
     } catch (e) {
@@ -318,6 +334,59 @@ export class ModelWorker {
 }
 
 const hasOwn = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
+
+/** Methods whose results don't depend on the active filter. */
+const filterIndependentMethods = new Set<string>([
+  'getInfo',
+  'getLocationStats',
+  'getAnnotationsForBasename',
+  'getNode',
+  'findById',
+  'getRetainerGraph',
+]);
+
+interface IFilterable {
+  setFilter(filter: QueryExpr | null): { matchCount: number };
+}
+
+/**
+ * The Rust models hold a single active filter, but several clients (webviews,
+ * the extension host) may share one model. This remembers each client's last
+ * filter and re-applies it before filter-dependent requests when another
+ * client's filter is active. Filters are compared by their serialized form,
+ * so the common single-client case never re-filters.
+ */
+export class ClientFilters {
+  private readonly byClient = new Map<string, { expr: QueryExpr | null; key: string }>();
+  private appliedKey = 'null';
+
+  /** Sets a client's filter, applying it to the model. */
+  public setFilter(model: IFilterable, clientId: string, expr: QueryExpr | null) {
+    const key = JSON.stringify(expr);
+    const result = model.setFilter(expr);
+    this.appliedKey = key;
+    if (expr === null) {
+      this.byClient.delete(clientId);
+    } else {
+      this.byClient.set(clientId, { expr, key });
+    }
+    return result;
+  }
+
+  /** Makes sure the client's filter (or none) is the one active in the model. */
+  public ensure(model: IFilterable, clientId: string) {
+    const wanted = this.byClient.get(clientId) ?? { expr: null, key: 'null' };
+    if (wanted.key !== this.appliedKey) {
+      model.setFilter(wanted.expr);
+      this.appliedKey = wanted.key;
+    }
+  }
+
+  /** Forgets a client that disconnected. */
+  public release(clientId: string) {
+    this.byClient.delete(clientId);
+  }
+}
 
 const callTreeFactory = (kind: DocumentKind, wasm: IInitializedWasm) =>
   kind === 'cpuprofile'

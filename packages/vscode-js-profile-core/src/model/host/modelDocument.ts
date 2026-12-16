@@ -4,9 +4,17 @@
 
 import * as vscode from 'vscode';
 import { ModelClient } from '../client';
-import type { DocumentKind, ICallTreeInfo } from '../protocol';
+import type {
+  DocumentKind,
+  ICallTreeInfo,
+  ModelArgs,
+  ModelMethodName,
+  ModelResult,
+} from '../protocol';
 import { DeferredTransport, IWorkerTransport } from './transport';
 import { startModelWorker } from './workerFactory';
+
+const HOST_CLIENT_ID = 'extensionHost';
 
 /**
  * A profile document whose model lives in a worker. Implements
@@ -22,6 +30,14 @@ export class ModelDocument extends ModelClient {
     private readonly worker: IWorkerTransport,
   ) {
     super(kind, worker);
+  }
+
+  /** The extension host's own requests (e.g. code lenses) use a dedicated, unfiltered client. */
+  public override call<K extends ModelMethodName>(
+    method: K,
+    ...args: ModelArgs<K>
+  ): Promise<ModelResult<K>> {
+    return this.callAs(HOST_CLIENT_ID, method, args);
   }
 
   /** Memoized `callTree.getInfo()`. Includes the location table, but not the tree. */
