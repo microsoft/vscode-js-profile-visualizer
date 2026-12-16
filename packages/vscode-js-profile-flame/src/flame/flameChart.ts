@@ -140,6 +140,7 @@ export class FlameChart {
   private hoverTimer?: ReturnType<typeof setTimeout>;
   private frameRequest = 0;
   private stateTimer?: ReturnType<typeof setTimeout>;
+  private statePending = false;
   private readonly mountedAt = performance.now();
   private firstFrame?: number;
   private readonly frameTimes: number[] = [];
@@ -290,6 +291,9 @@ export class FlameChart {
   }
 
   public dispose() {
+    if (this.statePending || this.animation) {
+      this.flushState(); // don't lose the last zoom when the view is unmounted
+    }
     this.disposed = true;
     cancelAnimationFrame(this.frameRequest);
     clearTimeout(this.hoverTimer);
@@ -384,6 +388,7 @@ export class FlameChart {
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (reduceMotion) {
       this.setView(to);
+      this.flushState();
       return;
     }
     this.animation = {
@@ -392,6 +397,7 @@ export class FlameChart {
       start: performance.now(),
       duration: 220,
     };
+    this.flushState();
     this.requestRender();
   }
 
@@ -422,17 +428,22 @@ export class FlameChart {
     this.vscroll.hidden = this.contentHeight() <= this.height - HEADER_HEIGHT;
   }
 
+  /** Saves the state soon; continuous changes (wheel, drag) are coalesced. */
   private emitState() {
     clearTimeout(this.stateTimer);
-    this.stateTimer = setTimeout(
-      () =>
-        this.options.onStateChange({
-          mode: this.mode,
-          view: this.view,
-          scrollTop: this.scrollTop,
-        }),
-      250,
-    );
+    this.statePending = true;
+    this.stateTimer = setTimeout(() => this.flushState(), 250);
+  }
+
+  /** Saves the state now, with the target of any running zoom animation. */
+  private flushState() {
+    clearTimeout(this.stateTimer);
+    this.statePending = false;
+    this.options.onStateChange({
+      mode: this.mode,
+      view: this.animation?.to ?? this.view,
+      scrollTop: this.scrollTop,
+    });
   }
 
   /** Pans and scrolls (keeping the zoom) so the box is visible. */
@@ -753,6 +764,9 @@ export class FlameChart {
       this.element.releasePointerCapture(e.pointerId);
     }
     if (drag.moved) {
+      if (!drag.measure) {
+        this.flushState();
+      }
       this.updateHover(e.clientX, e.clientY);
       return;
     }

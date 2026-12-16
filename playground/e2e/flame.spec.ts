@@ -30,8 +30,6 @@ interface IFlameDebug {
   boxes(minWidth?: number): IDebugBox[];
 }
 
-declare const window: { __flameDebug: IFlameDebug };
-
 const open = async (page: Page, fixture: string, extra = '') => {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -193,7 +191,7 @@ test('filter dims non-matching boxes', async ({ page }) => {
 
 test('tooltip stays clear of the details panel (#123)', async ({ page }) => {
   await open(page, 'tsc-large.cpuprofile');
-  const first = (await boxes(page)).find(b => b.depth === 3)!;
+  const first = (await boxes(page)).find(b => b.depth >= 1)!;
   await page.mouse.click(center(first).x, center(first).y);
   await expect(page.getByTestId('details')).toBeVisible();
   const chart = (await page.getByTestId('flame-chart').boundingBox())!;
@@ -227,14 +225,90 @@ test('zoom is restored when switching views', async ({ page }) => {
   await open(page, 'small.cpuprofile');
   const target = (await boxes(page)).find(b => b.depth === 1)!;
   await page.mouse.dblclick(center(target).x, center(target).y);
-  await expect.poll(async () => (await view(page)).start).toBeGreaterThan(0);
-  await page.waitForTimeout(400); // state is saved debounced
+  // wait for the zoom animation to settle, then switch right away: the state
+  // must not depend on a debounce having fired
+  let last: IRange | undefined;
+  await expect
+    .poll(async () => {
+      const v = await view(page);
+      const settled = !!last && v.start > 0 && v.start === last.start && v.end === last.end;
+      last = v;
+      return settled;
+    })
+    .toBe(true);
   const zoomed = await view(page);
   await page.getByTestId('view-select').selectOption('table');
   await page.getByTestId('view-select').selectOption('flame');
   await expect(page.locator('[data-testid=flame-chart][data-ready=true]')).toBeVisible();
   expect(await view(page)).toEqual(zoomed);
 });
+
+test('zoom is restored even when switching views mid-animation', async ({ page }) => {
+  await open(page, 'small.cpuprofile');
+  const target = (await boxes(page)).find(b => b.depth === 1)!;
+  await page.mouse.dblclick(center(target).x, center(target).y);
+  await page.getByTestId('view-select').selectOption('table');
+  await page.getByTestId('view-select').selectOption('flame');
+  await expect(page.locator('[data-testid=flame-chart][data-ready=true]')).toBeVisible();
+  const v = await view(page);
+  expect(v.start).toBeLessThanOrEqual(target.x1);
+  expect(v.end).toBeGreaterThanOrEqual(target.x2);
+  expect(v.end - v.start).toBeLessThan((target.x2 - target.x1) * 1.2);
+});
+
+interface IRetainersDebug {
+  childLimit: number;
+  rootIndex: number;
+  loads: number;
+  reroot(index: number): void;
+  client: {
+    call(
+      method: string,
+      ...args: unknown[]
+    ): Promise<{
+      rows: { index: number; count?: number; distance: number }[];
+      total: number;
+    }>;
+  };
+}
+
+declare const window: { __flameDebug: IFlameDebug; __retainersDebug: IRetainersDebug };
+
+/**
+ * Finds an object with more direct retainers than the view shows, using the
+ * model, so the test doesn't depend on the contents of the fixture.
+ */
+const findWideObject = (page: Page) =>
+  page.evaluate(async () => {
+    const d = window.__retainersDebug;
+    const RetainedSize = 1;
+    const groups = await d.client.call('heap.getClassGroups', 0, 40, RetainedSize);
+    for (const g of groups.rows) {
+      const members = await d.client.call('heap.getClassMembers', g.index, 0, 20, RetainedSize);
+      for (const m of members.rows) {
+        if (m.distance <= 0 || m.distance >= 100_000_000) {
+          continue;
+        }
+        // the view shows the retainer graph, which has each retainer once
+        const graph = (await d.client.call(
+          'heap.getRetainerGraph',
+          m.index,
+          1,
+          400,
+        )) as unknown as {
+          index: number;
+          retainsIndex: number;
+        }[];
+        if (
+          graph.filter(n => n.retainsIndex === m.index && n.index !== m.index).length >
+          d.childLimit + 1
+        ) {
+          return m.index;
+        }
+      }
+    }
+    return undefined;
+  });
 
 test('retainers view renders, selects and expands', async ({ page }) => {
   const errors: string[] = [];
@@ -247,23 +321,46 @@ test('retainers view renders, selects and expands', async ({ page }) => {
     (await page.getByTestId('retainers-title').textContent())!,
   );
 
-  await nodes.nth(1).click();
-  await expect(nodes.nth(1)).toHaveAttribute('aria-selected', 'true');
+  // show an object with a wide fan-out, chosen from the model
+  const wide = await findWideObject(page);
+  expect(wide, 'the snapshot has an object with many retainers').toBeDefined();
+  const loads = await page.evaluate(() => window.__retainersDebug.loads);
+  await page.evaluate(i => window.__retainersDebug.reroot(i), wide!);
+  await expect.poll(() => page.evaluate(() => window.__retainersDebug.loads)).toBe(loads + 1);
+  expect(await page.evaluate(() => window.__retainersDebug.rootIndex)).toBe(wide);
+
+  // select a retainer: its path to the object is shown
+  const firstRetainer = page.locator('[data-testid=retainer][aria-level="2"]').first();
+  await firstRetainer.click();
+  await expect(firstRetainer).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('path-node')).toHaveCount(2);
 
   // wide fan-outs are summarized, and can be shown on demand
-  const count = await nodes.count();
-  await page.getByTestId('retainer-hidden').first().click();
-  await expect.poll(() => nodes.count()).toBeGreaterThan(count);
+  const shown = await page.locator('[data-testid=retainer][aria-level="2"]').count();
+  expect(shown).toBe(await page.evaluate(() => window.__retainersDebug.childLimit));
+  await page.locator('[data-testid=retainer-hidden][data-depth="1"]').click();
+  await expect
+    .poll(() => page.locator('[data-testid=retainer][aria-level="2"]').count())
+    .toBeGreaterThan(shown);
 
-  // leaves load their retainers on demand
-  const expandable = page.getByTestId('retainer-more');
-  if (await expandable.count()) {
-    const before = await nodes.count();
-    await expandable.first().click();
-    await expect(page.getByTestId('status')).toContainText(/retainers/);
-    expect(await nodes.count()).toBeGreaterThanOrEqual(before);
+  // with depth 1, every retainer is a leaf whose retainers load on demand
+  const depthLoads = await page.evaluate(() => window.__retainersDebug.loads);
+  for (let i = 0; i < 10; i++) {
+    if ((await page.getByTestId('retainers-depth').textContent()) === '1') {
+      break;
+    }
+    await page.getByTestId('depth-less').click();
   }
+  await expect(page.getByTestId('retainers-depth')).toHaveText('1');
+  await expect
+    .poll(() => page.evaluate(() => window.__retainersDebug.loads))
+    .toBeGreaterThan(depthLoads);
+  const more = page.getByTestId('retainer-more');
+  await expect(more.first()).toBeVisible();
+  const before = await nodes.count();
+  await more.first().click();
+  await expect(page.getByTestId('status')).toContainText(/Loaded \d+ retainers?|No more retainers/);
+  expect(await nodes.count()).toBeGreaterThanOrEqual(before);
   expect(errors).toEqual([]);
 });
 

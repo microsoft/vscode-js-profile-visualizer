@@ -115,6 +115,7 @@ export const mount: ViewMount = (container, client, host, config) => {
   let selected: IRetainerTreeNode | undefined;
   let focus: IRetainerTreeNode | undefined;
   let generation = 0;
+  let loads = 0;
   const rootHistory: number[] = [];
 
   const status = h('div', { className: styles.status, 'data-testid': 'status' }, 'Loading…');
@@ -473,6 +474,7 @@ export const mount: ViewMount = (container, client, host, config) => {
             className: rstyles.more,
             title: `Show ${Math.min(m.hidden, CHILD_LIMIT)} more of ${m.hidden} hidden retainers`,
             'data-testid': 'retainer-hidden',
+            'data-depth': m.depth,
             style: `left:${m.x0 * 100}%;width:${(m.x1 - m.x0) * 100}%;top:${m.depth * ROW}px`,
             onClick: () => {
               m.parent.limit += CHILD_LIMIT;
@@ -578,6 +580,7 @@ export const mount: ViewMount = (container, client, host, config) => {
         );
       }
       render();
+      loads++;
     } catch (e) {
       hideShell();
       const loadFailed = await client.ready.then(
@@ -594,11 +597,31 @@ export const mount: ViewMount = (container, client, host, config) => {
 
   load();
 
+  // test hook: lets e2e tests pick objects from the model, so they don't
+  // depend on the contents of the fixture
+  const debug = {
+    client,
+    childLimit: CHILD_LIMIT,
+    get rootIndex() {
+      return rootIndex;
+    },
+    /** Number of completed loads (the initial one and re-roots). */
+    get loads() {
+      return loads;
+    },
+    reroot,
+  };
+  const w = window as unknown as { __retainersDebug?: typeof debug };
+  w.__retainersDebug = debug;
+
   return {
     dispose: () => {
       disposed = true;
       ro.disconnect();
       mo.disconnect();
+      if (w.__retainersDebug === debug) {
+        delete w.__retainersDebug;
+      }
     },
   };
 };
