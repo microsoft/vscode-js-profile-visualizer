@@ -355,6 +355,9 @@ test.describe('heap snapshot table', () => {
     await expect(page.getByTestId('status')).toContainText('matching objects');
     await expect.poll(() => rowsOf(tree).count()).toBeGreaterThan(0);
 
+    // clear first, so waiting for "matching" can't pass on the previous filter's results
+    await page.getByTestId('filter').fill('');
+    await expect(page.getByTestId('status')).not.toContainText('matching');
     await page.getByTestId('filter').fill('Array');
     await expect(page.getByTestId('status')).toContainText('matching objects');
     const group = rowsOf(tree).first();
