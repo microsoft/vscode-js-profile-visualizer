@@ -14,10 +14,7 @@ import {
 import { IColumn } from '../tree/TreeTable';
 import { commonStyles as styles, IconButton } from './common';
 
-/** DevTools' base distance for unreachable / system objects; shown as "−". */
-const SYSTEM_DISTANCE = 100_000_000;
-
-export const formatDistance = (d: number) => (d >= SYSTEM_DISTANCE || d < 0 ? '\u2212' : String(d));
+export { formatDistance } from 'vscode-js-profile-core/src/client/format';
 
 export const heapSortColumns: { [S in HeapSortBy]?: string } = {
   [HeapSortBy.Name]: 'name',

@@ -2,7 +2,7 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import { getFunctionName, getLocationText } from 'vscode-js-profile-core/src/client/locations';
+import { getFunctionName, getLocationLabel } from 'vscode-js-profile-core/src/client/locations';
 import {
   FlameMode,
   ICallTreeInfo,
@@ -900,7 +900,7 @@ export class FlameChart {
 
     if (changed || this.tooltip.hidden) {
       const name = el('div', styles.tooltipName, getFunctionName(locations, loc));
-      const where = getLocationText(locations, loc);
+      const where = getLocationLabel(locations, loc);
       const stats = el(
         'div',
         styles.tooltipStats,
@@ -910,7 +910,7 @@ export class FlameChart {
       stats.append(self);
       this.tooltip.replaceChildren(
         name,
-        ...(where ? [el('div', styles.tooltipPath, where)] : []),
+        ...(where ? [el('div', styles.tooltipPath, where.short)] : []),
         stats,
         el(
           'div',

@@ -61,3 +61,10 @@ export const ratio = (value: number, total: number) =>
 
 /** Formats an integer with thousands separators. */
 export const formatCount = (n: number) => integer.format(n);
+
+/** V8's base distance for objects that are unreachable or only weakly reachable. */
+export const SYSTEM_DISTANCE = 100_000_000;
+
+/** Formats a heap snapshot distance; unreachable objects are shown as `unreachable` (default "−"). */
+export const formatDistance = (d: number, unreachable = '\u2212') =>
+  d >= SYSTEM_DISTANCE || d < 0 ? unreachable : String(d);

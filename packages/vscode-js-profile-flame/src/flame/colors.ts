@@ -24,8 +24,6 @@ export const colorClassNames: { [K in ColorClass]: string } = {
   [ColorClass.Meta]: 'Idle / program',
 };
 
-const nodeModulesRe = /[\\/]node_modules[\\/]/;
-
 /** Added to a {@link ColorClass} for anonymous functions, which get a muted shade (#88). */
 export const ANONYMOUS_FLAG = 0x8;
 
@@ -39,14 +37,6 @@ const classify = (locations: ILocationTable, i: number): ColorClass => {
   }
   if (name === '(program)' || name === '(idle)' || name === '(root)') {
     return ColorClass.Meta;
-  }
-  // the model categorizes by whether a source is known; refine by url
-  const url = locations.url[i] || '';
-  if (url.startsWith('node:') || url.startsWith('internal/')) {
-    return ColorClass.System;
-  }
-  if (nodeModulesRe.test(url) || nodeModulesRe.test(locations.src[i]?.path ?? '')) {
-    return ColorClass.Module;
   }
   switch (locations.category[i] as Category) {
     case Category.User:

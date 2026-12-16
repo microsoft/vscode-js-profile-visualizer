@@ -2,7 +2,11 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import { getFunctionName, getLocationText } from 'vscode-js-profile-core/src/client/locations';
+import {
+  getFunctionName,
+  getLocationLabel,
+  ILocationLabel,
+} from 'vscode-js-profile-core/src/client/locations';
 import type { ICallTreeInfo } from 'vscode-js-profile-core/src/model/protocol';
 import { baseClass, classSwatch, colorClassNames, getColorClasses, readTheme } from './colors';
 import { h, icon } from './dom';
@@ -54,23 +58,23 @@ export class DetailsPanel {
     const { locations } = info;
     const total = this.options.total();
     const loc = details.locationId;
-    const where = getLocationText(locations, loc);
+    const where = getLocationLabel(locations, loc);
     const cls = baseClass(this.classes[loc]);
     const theme = readTheme();
-    const openLink = (locationId: number, text: string) =>
+    const openLink = (locationId: number, label: ILocationLabel) =>
       h(
         'a',
         {
           className: styles.link,
           href: '#',
-          title: 'Open file (Alt+click to open to the side)',
+          title: `Open ${label.full} (Alt+click to open to the side)`,
           'data-testid': 'details-open',
           onClick: (e: MouseEvent) => {
             e.preventDefault();
             this.options.onOpen(locationId, e.altKey);
           },
         },
-        text,
+        label.short,
       );
 
     const header = h(
@@ -151,7 +155,7 @@ export class DetailsPanel {
 
     const frames = details.stack.map((frame, i) => {
       const current = frame.boxId === details.boxId;
-      const frameWhere = getLocationText(locations, frame.locationId);
+      const frameWhere = getLocationLabel(locations, frame.locationId);
       const fcls = this.classes[frame.locationId];
       return h(
         'li',
@@ -173,7 +177,7 @@ export class DetailsPanel {
         h('span', { className: styles.frameIndex }, i),
         h('span', { className: styles.swatch, style: `background:${classSwatch(theme, fcls)}` }),
         h('span', { className: styles.frameName }, getFunctionName(locations, frame.locationId)),
-        h('span', { className: styles.frameLoc }, frameWhere ?? ''),
+        h('span', { className: styles.frameLoc, title: frameWhere?.full }, frameWhere?.short ?? ''),
         frameWhere
           ? h(
               'button',

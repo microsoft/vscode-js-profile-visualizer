@@ -3,6 +3,7 @@
  *--------------------------------------------------------*/
 
 import { ViewMount } from 'vscode-js-profile-core/src/client/host';
+import { formatDistance } from 'vscode-js-profile-core/src/client/format';
 import { hideShell } from 'vscode-js-profile-core/src/client/shell';
 import {
   EdgeType,
@@ -74,8 +75,7 @@ const nodeColor = (theme: IFlameTheme, type: NodeType, index: number) => {
   return `rgb(${r},${g},${b})`;
 };
 
-/** V8 adds 100000000 to the distance of objects that are only weakly reachable. */
-const formatDistance = (d: number) => (d >= 100_000_000 ? 'unreachable' : String(d));
+const distanceText = (d: number) => formatDistance(d, 'unreachable');
 
 const nodeName = (n: { name: string; id: number }) => `${n.name || '(anonymous)'} @${n.id}`;
 
@@ -339,7 +339,7 @@ export const mount: ViewMount = (container, client, _host, config) => {
             h('strong', {}, formatValue(node.retainedSize, 'bytes')),
             ` (${formatPercent(node.retainedSize, totalSize)})`,
           ),
-          h('span', { className: styles.muted }, `Distance ${formatDistance(node.distance)}`),
+          h('span', { className: styles.muted }, `Distance ${distanceText(node.distance)}`),
           n.parent
             ? h(
                 'span',
@@ -425,7 +425,7 @@ export const mount: ViewMount = (container, client, _host, config) => {
             `${nodeTypeNames[node.type] ?? ''} · self ${formatValue(
               node.selfSize,
               'bytes',
-            )} · retained ${formatValue(node.retainedSize, 'bytes')} · distance ${formatDistance(
+            )} · retained ${formatValue(node.retainedSize, 'bytes')} · distance ${distanceText(
               node.distance,
             )}`,
             n.parent ? `retains ${nodeName(n.parent.node)} via ${edgeLabel(node)}` : '',
