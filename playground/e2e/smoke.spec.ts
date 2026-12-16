@@ -55,3 +55,22 @@ test('filter is applied by the model', async ({ page }) => {
   await page.getByTestId('filter').fill('@selfTime>=0');
   await expect(page.getByTestId('status')).toContainText('matching', { timeout: 10_000 });
 });
+
+test('starts the model worker from a blob when assets are cross-origin', async ({ page }) => {
+  const logs: string[] = [];
+  page.on('console', m => logs.push(m.text()));
+  await page.goto('/?fixture=small.cpuprofile&view=table&assetOrigin=cross');
+  await expect(page.getByTestId('row').first()).toBeVisible({ timeout: 30_000 });
+  expect(logs.some(l => /profile model worker: blob/.test(l))).toBe(true);
+
+  // loading the worker directly from the other origin is refused, as on vscode.dev
+  const direct = await page.evaluate(() => {
+    try {
+      new Worker(`http://127.0.0.1:${Number(location.port) + 1}/out/modelWorker.web.js`);
+      return 'started';
+    } catch (e) {
+      return (e as Error).name;
+    }
+  });
+  expect(direct).toBe('SecurityError');
+});

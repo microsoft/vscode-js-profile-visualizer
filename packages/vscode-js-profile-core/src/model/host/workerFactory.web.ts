@@ -10,39 +10,10 @@ import type { DocumentKind, IWorkerOpenMessage, WorkerInboundMessage } from '../
 import { initWasm, WASM_FILE_NAME } from '../wasm';
 import { loadWasmSource } from '../worker/loadWasm';
 import { ModelWorker } from '../worker/modelWorker';
-import { IWorkerTransport, WorkerListeners } from './transport';
+import { createWorkerFromScript, fetchWasm, logWorkerPath, workerTransport } from './blobWorker';
+import { IWorkerTransport } from './transport';
 
 export const MODEL_WORKER_FILE = 'modelWorker.web.js';
-
-const createWebWorker = (url: string): IWorkerTransport | undefined => {
-  if (typeof Worker === 'undefined') {
-    return undefined;
-  }
-
-  let worker: Worker;
-  try {
-    worker = new Worker(url);
-  } catch (e) {
-    console.warn('Could not start the profile Web Worker, running in-process', e);
-    return undefined;
-  }
-
-  const listeners = new WorkerListeners();
-  worker.addEventListener('message', e => listeners.emit(e.data));
-  worker.addEventListener('error', e =>
-    listeners.fail(e.message || 'The profile worker failed to start'),
-  );
-
-  return {
-    post: (m, transfer) => {
-      if (!listeners.failed) {
-        worker.postMessage(m, transfer ?? []);
-      }
-    },
-    onMessage: l => listeners.add(l),
-    terminate: () => worker.terminate(),
-  };
-};
 
 /** Fallback when nested workers are unavailable: run the model on this thread. */
 const createInProcessWorker = (): IWorkerTransport => {
@@ -68,21 +39,30 @@ export const startModelWorker = async (
   kind: DocumentKind,
 ): Promise<IWorkerTransport> => {
   const out = vscode.Uri.joinPath(extensionUri, 'out');
+  const wasmUrl = vscode.Uri.joinPath(out, WASM_FILE_NAME).toString(true);
   const bytes = vscode.workspace.fs.readFile(uri);
-  const transport =
-    createWebWorker(vscode.Uri.joinPath(out, MODEL_WORKER_FILE).toString(true)) ??
-    createInProcessWorker();
+  bytes.then(undefined, () => undefined); // handled below; avoid an early unhandled rejection
+  // fetched here (in parallel) so the worker never resolves URLs itself
+  const wasm = fetchWasm(wasmUrl);
+  const started = await createWorkerFromScript(
+    vscode.Uri.joinPath(out, MODEL_WORKER_FILE).toString(true),
+  );
+  logWorkerPath(started?.path ?? 'in-process');
+  const transport = started ? workerTransport(started.worker) : createInProcessWorker();
 
   try {
-    const contents = await bytes;
-    // copied rather than transferred: providers in this extension host
-    // (e.g. in-memory file systems) may return a buffer they keep using
-    transport.post({
-      type: 'open',
-      kind,
-      bytes: contents,
-      wasm: vscode.Uri.joinPath(out, WASM_FILE_NAME).toString(true),
-    } satisfies IWorkerOpenMessage);
+    const [contents, wasmBytes] = await Promise.all([bytes, wasm]);
+    // the document is copied rather than transferred: providers in this
+    // extension host (e.g. in-memory file systems) may keep using the buffer
+    transport.post(
+      {
+        type: 'open',
+        kind,
+        bytes: contents,
+        wasm: wasmBytes ?? wasmUrl,
+      } satisfies IWorkerOpenMessage,
+      wasmBytes ? [wasmBytes] : [],
+    );
   } catch (e) {
     transport.terminate();
     throw e;

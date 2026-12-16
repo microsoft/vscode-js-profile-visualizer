@@ -142,6 +142,25 @@ test.describe('profile visualizers in VS Code for the web', () => {
     });
   }
 
+  test('starts the model worker from a blob in the web extension host', async ({ page }) => {
+    const logs: string[] = [];
+    const collect = (text: string) => logs.push(text);
+    page.on('console', m => collect(m.text()));
+    page.on('worker', worker => worker.on('console', m => collect(m.text())));
+    const w = watch(page);
+    await openWorkbench(page);
+    await openFile(page, 'small.cpuprofile');
+    await webview(page, TABLE, 'row');
+
+    // extension files are on another origin on vscode.dev, where only the
+    // blob path works; it must be taken here too, and never the in-process one
+    await expect
+      .poll(() => logs.find(l => /profile model worker: /.test(l)), { timeout: 10_000 })
+      .toMatch(/profile model worker: blob/);
+    expect(w.assets.get('v8_profile_wasm_bg.wasm')).toBe(1);
+    expectClean(w);
+  });
+
   test('heap snapshot retainers graph opens in the flame extension', async ({ page }) => {
     const w = watch(page);
     await openWorkbench(page);

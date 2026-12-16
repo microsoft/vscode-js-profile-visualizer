@@ -75,7 +75,7 @@ const listFixtures = () =>
         .map(name => ({ name, size: statSync(join(fixturesDir, name)).size }))
     : [];
 
-const server = http.createServer((req, res) => {
+const handler = (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const path = url.pathname;
 
@@ -111,9 +111,20 @@ const server = http.createServer((req, res) => {
   );
   proxy.on('error', e => res.writeHead(502).end(String(e)));
   req.pipe(proxy);
-});
+};
 
-server.listen(port, () => {
+http.createServer(handler).listen(port, () => {
   console.log(`Playground running at http://localhost:${port}/`);
   console.log(`Fixtures: ${fixturesDir}${existsSync(fixturesDir) ? '' : ' (missing)'}`);
 });
+
+// The same files on another origin with CORS, like extension files on
+// vscode.dev are served from a CDN. Used with `?assetOrigin=cross`.
+http
+  .createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    handler(req, res);
+  })
+  .listen(port + 1, '127.0.0.1', () => {
+    console.log(`Cross-origin assets at http://127.0.0.1:${port + 1}/`);
+  });
