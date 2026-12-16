@@ -1,0 +1,198 @@
+.table {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+  position: relative;
+}
+
+.header,
+.row {
+  display: grid;
+  align-items: center;
+  column-gap: 0;
+}
+
+.header {
+  flex-shrink: 0;
+  height: 24px;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  border-bottom: 1px solid var(--vscode-editorGroup-border, var(--vscode-panel-border, transparent));
+  background: var(--vscode-editor-background);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--vscode-foreground);
+  user-select: none;
+}
+
+.headerCell {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  border-right: 1px solid var(--vscode-tree-tableColumnsBorder, transparent);
+}
+
+.headerCell:last-child {
+  border-right: 0;
+}
+
+.headerCell.right {
+  justify-content: flex-end;
+}
+
+.headerLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.85;
+}
+
+.sortButton {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  margin: 0 -8px;
+  padding: 0 8px;
+  width: calc(100% + 16px);
+  justify-content: inherit;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.sortButton:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+.sortButton:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.sortButton[aria-pressed='true'] .headerLabel {
+  opacity: 1;
+}
+
+.sortIcon {
+  font-size: 12px !important;
+}
+
+.scroller {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  position: relative;
+  outline: 0;
+  contain: strict;
+}
+
+.spacer {
+  position: relative;
+  width: 100%;
+}
+
+.row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 22px;
+  line-height: 22px;
+  cursor: default;
+  user-select: none;
+  outline: 0;
+  white-space: nowrap;
+}
+
+.row:hover {
+  background: var(--vscode-list-hoverBackground);
+  color: var(--vscode-list-hoverForeground, inherit);
+}
+
+.row.focused {
+  background: var(--vscode-list-inactiveSelectionBackground);
+  color: var(--vscode-list-inactiveSelectionForeground, inherit);
+}
+
+.scroller:focus-within .row.focused {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground, inherit);
+}
+
+.row:focus-visible,
+.scroller:focus-within .row.focused:focus {
+  outline: 1px solid var(--vscode-list-focusOutline, var(--vscode-focusBorder));
+  outline-offset: -1px;
+}
+
+.cell {
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 8px;
+  position: relative;
+}
+
+.twistie {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 22px;
+  margin-right: 4px;
+  vertical-align: top;
+  cursor: pointer;
+  color: var(--vscode-icon-foreground, inherit);
+}
+
+.twistie.leaf {
+  cursor: default;
+}
+
+.twistie > i {
+  font-size: 14px !important;
+}
+
+.status {
+  color: var(--vscode-descriptionForeground);
+  font-style: italic;
+}
+
+.status a {
+  color: var(--vscode-textLink-foreground);
+  cursor: pointer;
+  font-style: normal;
+}
+
+.status a:hover {
+  text-decoration: underline;
+}
+
+.muted i,
+.error i {
+  font-size: 12px !important;
+  vertical-align: middle;
+}
+
+.error {
+  color: var(--vscode-errorForeground);
+}
+
+.empty {
+  padding: 12px 16px;
+  color: var(--vscode-descriptionForeground);
+}

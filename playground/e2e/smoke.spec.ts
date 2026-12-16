@@ -36,9 +36,9 @@ test('table rows expand to show children', async ({ page }) => {
   await page.goto('/?fixture=small.cpuprofile&view=table');
   const rows = page.getByTestId('row');
   await expect(rows.first()).toBeVisible({ timeout: 30_000 });
-  const before = await rows.count();
-  await rows.first().locator('span').first().click();
-  await expect.poll(() => rows.count()).toBeGreaterThan(before);
+  await rows.first().getByTestId('twistie').click();
+  await expect(rows.first()).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('[role=treeitem][aria-level="2"]').first()).toBeVisible();
 });
 
 test('switching views reuses the loaded model', async ({ page }) => {
