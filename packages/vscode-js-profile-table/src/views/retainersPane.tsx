@@ -94,7 +94,9 @@ export const RetainersPane: FunctionComponent<{
           {twistie}
         </HeapNodeName>
         <div className={styles.cell} style={{ textAlign: 'right' }}>
-          <span className={styles.mono}>{formatDistance(r.distance)}</span>
+          <span className={styles.mono} data-testid="distance">
+            {formatDistance(r.distance)}
+          </span>
         </div>
         <ValueCell value={r.selfSize} total={totalSize} format={formatBytes} label="Shallow" />
         <ValueCell value={r.retainedSize} total={totalSize} format={formatBytes} label="Retained" />

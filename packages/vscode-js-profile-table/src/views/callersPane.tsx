@@ -5,7 +5,7 @@
 import { Fragment, FunctionComponent, h, VNode } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { formatPercent, formatValue } from 'vscode-js-profile-core/src/client/format';
-import { getFunctionName, getLocationText } from 'vscode-js-profile-core/src/client/locations';
+import { getFunctionName, getLocationLabel } from 'vscode-js-profile-core/src/client/locations';
 import { classes } from 'vscode-js-profile-core/src/client/util';
 import {
   ICallTreeInfo,
@@ -60,7 +60,7 @@ const RelatedList: FunctionComponent<{
 
   const renderCells = (row: IItemRow<ICallerCalleeRow>, twistie: VNode) => {
     const r = row.item;
-    const file = getLocationText(info.locations, r.locationId);
+    const file = getLocationLabel(info.locations, r.locationId);
     return (
       <Fragment>
         <ValueCell value={r.selfValue} total={info.total} format={format} label="Self" />
@@ -83,13 +83,13 @@ const RelatedList: FunctionComponent<{
             <a
               className={styles.file}
               role="link"
-              title={`Open ${file}`}
+              title={file.full}
               onClick={e => {
                 e.stopPropagation();
                 onOpen(r.locationId, e.altKey || e.ctrlKey || e.metaKey);
               }}
             >
-              <bdi>{file}</bdi>
+              <bdi>{file.short}</bdi>
             </a>
           )}
         </div>
@@ -154,7 +154,7 @@ export const CallersPane: FunctionComponent<{
   }, [locationId, filterKey]);
 
   const loaded = data?.locationId === locationId ? data : undefined;
-  const file = getLocationText(info.locations, locationId);
+  const file = getLocationLabel(info.locations, locationId);
   const format = (v: number) => formatValue(kind, v);
   const navigate = (id: number) => id !== locationId && onNavigate([...history, id]);
 
@@ -175,9 +175,10 @@ export const CallersPane: FunctionComponent<{
             <a
               className={styles.file}
               role="link"
+              title={file.full}
               onClick={e => onOpen(locationId, e.altKey || e.ctrlKey || e.metaKey)}
             >
-              <bdi>{file}</bdi>
+              <bdi>{file.short}</bdi>
             </a>
           )}
         </span>

@@ -10,61 +10,14 @@ import {
   IHeapEdgeRow,
   IHeapNodeRow,
   NodeType,
-  QueryExpr,
 } from 'vscode-js-profile-core/src/model/protocol';
-import { evaluateQuery } from 'vscode-js-profile-core/src/ql/evaluate';
 import { IColumn } from '../tree/TreeTable';
 import { commonStyles as styles, IconButton } from './common';
 
-/** V8 node type names, as used by DevTools and the `@type` query column. */
-export const nodeTypeNames: { [T in NodeType]: string } = {
-  [NodeType.Hidden]: 'hidden',
-  [NodeType.Array]: 'array',
-  [NodeType.String]: 'string',
-  [NodeType.Object]: 'object',
-  [NodeType.Code]: 'code',
-  [NodeType.Closure]: 'closure',
-  [NodeType.RegExp]: 'regexp',
-  [NodeType.Number]: 'number',
-  [NodeType.Native]: 'native',
-  [NodeType.Synthetic]: 'synthetic',
-  [NodeType.ConcatString]: 'concatenated string',
-  [NodeType.SliceString]: 'sliced string',
-  [NodeType.BigInt]: 'bigint',
-  [NodeType.ObjectShape]: 'object shape',
-  [NodeType.Other]: 'other',
-};
-
-/** Distances at or above this belong to unreachable / system objects in V8. */
+/** DevTools' base distance for unreachable / system objects; shown as "−". */
 const SYSTEM_DISTANCE = 100_000_000;
 
-export const formatDistance = (d: number) => (d >= SYSTEM_DISTANCE || d < 0 ? '–' : String(d));
-
-/** Client-side check whether a loaded node matches the filter, for highlighting. */
-export const nodeMatches = (expr: QueryExpr | null, node: IHeapNodeRow) =>
-  !!expr &&
-  evaluateQuery(
-    expr,
-    p => {
-      switch (p) {
-        case 'name':
-          return node.name;
-        case 'id':
-          return node.id;
-        case 'selfSize':
-          return node.selfSize;
-        case 'retainedSize':
-          return node.retainedSize;
-        case 'type':
-          return nodeTypeNames[node.type];
-        case 'detached':
-          return node.detached ? 1 : 0;
-        default:
-          return undefined;
-      }
-    },
-    () => node.name,
-  );
+export const formatDistance = (d: number) => (d >= SYSTEM_DISTANCE || d < 0 ? '\u2212' : String(d));
 
 export const heapSortColumns: { [S in HeapSortBy]?: string } = {
   [HeapSortBy.Name]: 'name',
@@ -102,9 +55,8 @@ export const HeapNodeName: FunctionComponent<{
   node: IHeapNodeRow | IHeapEdgeRow;
   /** For retainers: "edge in Object" rather than "edge :: Object". */
   retainer?: boolean;
-  matches?: boolean;
   onShowGraph?: () => void;
-}> = ({ node, retainer, matches, onShowGraph, children }) => {
+}> = ({ node, retainer, onShowGraph, children }) => {
   const edge = isEdge(node) ? node : undefined;
   return (
     <div
@@ -123,7 +75,7 @@ export const HeapNodeName: FunctionComponent<{
           </span>
         )}
         {edge && <span className={styles.sep}>{retainer ? 'in' : '::'}</span>}
-        <span className={classes(matches && styles.match)} data-testid="node-name">
+        <span data-testid="node-name">
           {node.name || (node.type === NodeType.Closure ? '(anonymous)' : "''")}
         </span>
         <span className={styles.objId} data-testid="node-id">

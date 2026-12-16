@@ -45,7 +45,6 @@ import {
   HeapNodeName,
   heapSortColumns,
   heapSortDirection,
-  nodeMatches,
 } from './heapCommon';
 import { RetainersPane } from './retainersPane';
 
@@ -214,11 +213,7 @@ const HeapSnapshotApp: FunctionComponent<{
           </span>
         </div>
       ) : (
-        <HeapNodeName
-          node={item.row}
-          matches={nodeMatches(filter.current.expr, item.row)}
-          onShowGraph={() => showGraph(item.row as IHeapNodeRow)}
-        >
+        <HeapNodeName node={item.row} onShowGraph={() => showGraph(item.row as IHeapNodeRow)}>
           {twistie}
         </HeapNodeName>
       );
@@ -227,7 +222,9 @@ const HeapSnapshotApp: FunctionComponent<{
       <Fragment>
         {name}
         <div className={styles.cell} style={{ textAlign: 'right' }}>
-          <span className={styles.mono}>{formatDistance(r.distance)}</span>
+          <span className={styles.mono} data-testid="distance">
+            {formatDistance(r.distance)}
+          </span>
         </div>
         <ValueCell
           value={r.selfSize}

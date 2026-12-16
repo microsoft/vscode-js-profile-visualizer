@@ -240,6 +240,22 @@ test.describe('cpu profile table', () => {
     expect(errors).toEqual([]);
   });
 
+  test('a filter match expands to show its whole subtree', async ({ page }) => {
+    const tree = await open(page, 'tsc-large.cpuprofile');
+    await page.getByTestId('view-top-down').click();
+    await page.getByTestId('filter').fill('createProgram');
+    await expect(page.getByTestId('status')).toContainText('1 matching functions');
+    const match = rowsOf(tree).filter({ has: page.locator('[data-testid=fn][class*=match]') });
+    await expect(match.first()).toBeVisible();
+    const level = Number(await match.first().getAttribute('aria-level'));
+    await match.first().getByTestId('twistie').click();
+    await expect(match.first()).toHaveAttribute('aria-expanded', 'true');
+    // its callees are shown even though they don't match themselves
+    const children = tree.locator(`[role=treeitem][aria-level="${level + 1}"]`);
+    await expect.poll(() => children.count()).toBeGreaterThan(0);
+    await expect(children.locator('[data-testid=fn][class*=match]')).toHaveCount(0);
+  });
+
   test('persists the view, sort and filter', async ({ page }) => {
     const tree = await open(page, 'small.cpuprofile');
     await page.getByTestId('view-top-down').click();
@@ -333,12 +349,44 @@ test.describe('heap snapshot table', () => {
       .toBeGreaterThan(300);
   });
 
-  test('filters with the heap snapshot schema', async ({ page }) => {
+  test('filters with the heap snapshot schema, including class members', async ({ page }) => {
     const tree = await open(page, 'issue183-crash.heapsnapshot');
     await page.getByTestId('filter').fill('@retainedSize>50000');
     await expect(page.getByTestId('status')).toContainText('matching objects');
     await expect.poll(() => rowsOf(tree).count()).toBeGreaterThan(0);
+
+    await page.getByTestId('filter').fill('Array');
+    await expect(page.getByTestId('status')).toContainText('matching objects');
+    const group = rowsOf(tree).first();
+    const count = (await group.locator('[title$=" objects"]').textContent())!.replace(/\D/g, '');
+    await group.getByTestId('twistie').click();
+    const members = tree.locator('[role=treeitem][aria-level="2"]');
+    await expect(members.first()).toHaveAttribute('aria-setsize', count);
+    for (const name of await members.getByTestId('node-name').allTextContents()) {
+      expect(name).toMatch(/array/i);
+    }
+
     await page.getByTestId('filter').fill('');
     await expect(page.getByTestId('status')).not.toContainText('matching');
+  });
+
+  test('shows system distances as − and sorts them last', async ({ page }) => {
+    const tree = await open(page, 'issue183-crash.heapsnapshot');
+    const group = rowsOf(tree).filter({
+      has: page.getByTestId('group-name').getByText('(system)', { exact: true }),
+    });
+    await group.getByTestId('twistie').click();
+    const members = tree.locator('[role=treeitem][aria-level="2"]');
+    await expect(members.getByTestId('distance').getByText('\u2212').first()).toBeVisible();
+
+    await tree.getByTestId('sort-distance').click();
+    await expect(tree.getByTestId('sort-distance')).toHaveAttribute('aria-pressed', 'true');
+    await expect
+      .poll(async () => {
+        const d = await members.getByTestId('distance').allTextContents();
+        const n = d.map(x => (x === '\u2212' ? Infinity : Number(x)));
+        return n.length > 1 && n.every((x, i) => i === 0 || n[i - 1] <= x);
+      })
+      .toBe(true);
   });
 });

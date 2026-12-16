@@ -8,7 +8,7 @@ import { formatCount, formatValue } from 'vscode-js-profile-core/src/client/form
 import type { IVscodeHost, ViewMount } from 'vscode-js-profile-core/src/client/host';
 import {
   getFunctionName,
-  getLocationText,
+  getLocationLabel,
   getOpenDocumentRequest,
 } from 'vscode-js-profile-core/src/client/locations';
 import {
@@ -239,7 +239,7 @@ const CallTreeApp: FunctionComponent<{
 
   const openSource = (locationId: number, toSide: boolean) => {
     // virtual frames like (program) have no source
-    if (locations && getLocationText(locations, locationId)) {
+    if (locations && getLocationLabel(locations, locationId)) {
       host.openDocument(getOpenDocumentRequest(locations, locationId, toSide));
     }
   };
@@ -267,7 +267,7 @@ const CallTreeApp: FunctionComponent<{
   const renderCells = (row: IItemRow<ITreeRow>, twistie: VNode) => {
     const r = row.item;
     const loc = locations!;
-    const file = getLocationText(loc, r.locationId);
+    const file = getLocationLabel(loc, r.locationId);
     const category = loc.category[r.locationId];
     const virtual = !file;
     return (
@@ -290,14 +290,14 @@ const CallTreeApp: FunctionComponent<{
             <a
               className={styles.file}
               role="link"
-              title={`Open ${file} (Ctrl/Cmd or Alt+click to open to the side)`}
+              title={`${file.full}\nCtrl/Cmd or Alt+click to open to the side`}
               data-testid="file"
               onClick={e => {
                 e.stopPropagation();
                 openSource(r.locationId, e.altKey || e.ctrlKey || e.metaKey);
               }}
             >
-              <bdi>{file}</bdi>
+              <bdi>{file.short}</bdi>
             </a>
           )}
           <span className={styles.actions}>
