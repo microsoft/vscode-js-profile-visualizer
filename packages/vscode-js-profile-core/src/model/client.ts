@@ -43,6 +43,9 @@ export class ModelClient implements IModelClient {
   private lastProgress?: IModelLoadProgress;
   private settle!: { resolve: () => void; reject: (e: Error) => void };
   private disposed = false;
+  /** Set once loading failed or the model crashed; calls then fail immediately. */
+  private failed?: Error;
+  private readonly disposeListeners = new Set<() => void>();
 
   public readonly ready: Promise<void>;
 
@@ -51,9 +54,19 @@ export class ModelClient implements IModelClient {
     return this.lastProgress;
   }
 
+  /** Whether the client was disposed. */
+  public get isDisposed() {
+    return this.disposed;
+  }
+
+  /**
+   * @param session If given, sent with every request; responses for other
+   * sessions (e.g. a previous instance of the same webview) are ignored.
+   */
   constructor(
     public readonly kind: DocumentKind,
     private readonly transport: IMessageTransport,
+    public readonly session?: string,
   ) {
     this.ready = new Promise<void>((resolve, reject) => (this.settle = { resolve, reject }));
     this.ready.catch(() => undefined); // avoid unhandled rejections if nobody awaits it
@@ -79,9 +92,15 @@ export class ModelClient implements IModelClient {
     if (this.disposed) {
       return Promise.reject(new ModelError('Model client was disposed'));
     }
+    if (this.failed) {
+      return Promise.reject(this.failed);
+    }
 
     const id = ++this.nextId;
     const request: ModelRequest<K> = { type: 'modelRequest', id, method, args, clientId };
+    if (this.session !== undefined) {
+      request.session = this.session;
+    }
     return new Promise<ModelResult<K>>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
       this.transport.post(request);
@@ -90,7 +109,7 @@ export class ModelClient implements IModelClient {
 
   /** Tells the worker to forget the client's state. Only meaningful when talking to a worker. */
   public releaseClient(clientId: string) {
-    if (!this.disposed) {
+    if (!this.disposed && !this.failed) {
       this.transport.post({ type: 'releaseClient', clientId });
     }
   }
@@ -136,6 +155,7 @@ export class ModelClient implements IModelClient {
       this.settle.resolve();
     } else if (p.phase === 'error') {
       const err = new ModelError(p.error || 'Failed to load the profile');
+      this.failed ??= err;
       this.settle.reject(err);
       // fail fast rather than waiting for responses that may never come
       this.rejectAll(err);
@@ -149,6 +169,18 @@ export class ModelClient implements IModelClient {
     this.disposed = true;
     this.unsubscribe();
     this.rejectAll(new ModelError('Model client was disposed'));
+    for (const l of [...this.disposeListeners]) {
+      l();
+    }
+    this.disposeListeners.clear();
+  }
+
+  /** Calls the listener when the client is disposed. Returns an unsubscribe function. */
+  public onDidDispose(listener: () => void) {
+    this.disposeListeners.add(listener);
+    return () => {
+      this.disposeListeners.delete(listener);
+    };
   }
 
   private rejectAll(err: Error) {
@@ -160,6 +192,9 @@ export class ModelClient implements IModelClient {
 
   private onMessage(message: unknown) {
     if (isMessage<ModelResponse>(message, 'modelResponse')) {
+      if (this.session !== undefined && message.session !== this.session) {
+        return; // owed to another instance of this webview
+      }
       const p = this.pending.get(message.id);
       if (!p) {
         return;

@@ -12,7 +12,7 @@ import {
 } from 'vscode';
 import { decimalFormat } from './cpu/display';
 import { DownloadFileProvider } from './download-file-provider';
-import type { IModelReference, ModelDocument } from './model/host/modelDocument';
+import type { ModelDocument } from './model/host/modelDocument';
 import { FileAnnotations, getBasename, LensFormatter } from './profileAnnotations';
 
 const CLEAR_COMMAND = 'extension.jsProfileVisualizer.table.clearCodeLenses';
@@ -27,7 +27,8 @@ const formatters: { [kind: string]: LensFormatter } = {
 };
 
 interface ICurrent {
-  ref: IModelReference;
+  model: ModelDocument;
+  stopListening: () => void;
   /** Annotations per basename, queried lazily from the model. */
   cache: Map<string, Promise<FileAnnotations | undefined>>;
 }
@@ -47,11 +48,20 @@ export class ProfileCodeLensProvider implements CodeLensProvider {
   public onDidChangeCodeLenses = this.changeEmitter.event;
 
   /**
-   * Shows lenses for the given model, taking ownership of the reference.
+   * Shows lenses for the given model. Doesn't keep the model alive: lenses
+   * are cleared when it's disposed, i.e. when its last editor closes.
    */
-  public registerModel(ref: IModelReference) {
-    this.current?.ref.dispose();
-    this.current = { ref, cache: new Map() };
+  public registerModel(model: ModelDocument) {
+    this.current?.stopListening();
+    this.current = {
+      model,
+      cache: new Map(),
+      stopListening: model.onDidDispose(() => {
+        if (this.current?.model === model) {
+          this.clear();
+        }
+      }),
+    };
     commands.executeCommand('setContext', 'jsProfileVisualizer.hasCodeLenses', true);
     this.changeEmitter.fire();
   }
@@ -61,7 +71,7 @@ export class ProfileCodeLensProvider implements CodeLensProvider {
    */
   public clear() {
     if (this.current) {
-      this.current.ref.dispose();
+      this.current.stopListening();
       this.current = undefined;
       commands.executeCommand('setContext', 'jsProfileVisualizer.hasCodeLenses', false);
       this.changeEmitter.fire();
@@ -80,7 +90,7 @@ export class ProfileCodeLensProvider implements CodeLensProvider {
       return [];
     }
 
-    const model = current.ref.model;
+    const model = current.model;
     const format = formatters[model.kind] ?? formatters.cpuprofile;
     const candidates = [document.uri.fsPath];
     if (document.uri.scheme === DownloadFileProvider.scheme) {

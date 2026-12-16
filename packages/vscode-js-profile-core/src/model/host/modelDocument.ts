@@ -50,8 +50,10 @@ export class ModelDocument extends ModelClient {
   }
 
   public override dispose() {
-    super.dispose();
-    this.worker.terminate();
+    if (!this.isDisposed) {
+      super.dispose();
+      this.worker.terminate();
+    }
   }
 }
 
@@ -67,7 +69,41 @@ interface IEntry {
   doc: ModelDocument;
   rc: number;
   closer?: ReturnType<typeof setTimeout>;
+  watcher?: vscode.Disposable;
+  /** Version (mtime + size) of the file when the model was opened. */
+  version: Promise<string | undefined>;
 }
+
+/** File system access used to notice when a profile changes on disk. */
+export interface IRegistryFileSystem {
+  /** Watches the file; returns undefined if watching isn't possible. */
+  watch(uri: vscode.Uri, onChange: () => void): vscode.Disposable | undefined;
+  /** Resolves to a string that changes when the file does, or undefined. */
+  version(uri: vscode.Uri): Promise<string | undefined>;
+}
+
+const vscodeFileSystem: IRegistryFileSystem = {
+  watch: (uri, onChange) => {
+    try {
+      const dir = uri.with({ path: uri.path.replace(/\/[^/]*$/, '') || '/' });
+      const name = uri.path.slice(uri.path.lastIndexOf('/') + 1);
+      const watcher = vscode.workspace.createFileSystemWatcher(
+        new vscode.RelativePattern(dir, name),
+      );
+      watcher.onDidChange(onChange);
+      watcher.onDidCreate(onChange);
+      watcher.onDidDelete(onChange);
+      return watcher;
+    } catch {
+      return undefined;
+    }
+  },
+  version: uri =>
+    Promise.resolve(vscode.workspace.fs.stat(uri)).then(
+      s => `${s.mtime}:${s.size}`,
+      () => undefined,
+    ),
+};
 
 /**
  * Registry of open models keyed by document URI. The table and flame
@@ -78,6 +114,8 @@ interface IEntry {
 export class ModelRegistry {
   private readonly entries = new Map<string, IEntry>();
   private modelsStarted = 0;
+
+  constructor(private readonly fs: IRegistryFileSystem = vscodeFileSystem) {}
 
   /**
    * Diagnostics used by the integration tests (test/vscode): how many models
@@ -100,7 +138,7 @@ export class ModelRegistry {
     kind: DocumentKind,
     start: () => Promise<IWorkerTransport>,
   ): IModelReference {
-    const key = `${kind}:${uri.with({ query: '', fragment: '' }).toString()}`;
+    const key = this.key(uri, kind);
     let entry = this.entries.get(key);
     if (entry && entry.rc === 0 && entry.doc.progress?.phase === 'error') {
       // allow retrying documents that failed to load once they're closed
@@ -109,7 +147,13 @@ export class ModelRegistry {
     }
 
     if (!entry) {
-      entry = { doc: new ModelDocument(kind, uri, new DeferredTransport(start())), rc: 0 };
+      const created: IEntry = {
+        doc: new ModelDocument(kind, uri, new DeferredTransport(start())),
+        rc: 0,
+        version: this.fs.version(uri),
+      };
+      created.watcher = this.fs.watch(uri, () => this.invalidate(key, created));
+      entry = created;
       this.entries.set(key, entry);
       this.modelsStarted++;
     }
@@ -136,12 +180,51 @@ export class ModelRegistry {
     };
   }
 
-  private release(key: string, entry: IEntry, force = false) {
-    if ((entry.rc === 0 || force) && this.entries.get(key) === entry) {
-      clearTimeout(entry.closer);
+  /**
+   * Re-parses the document on its next open if the file changed on disk since
+   * its model was created. Complements the file watcher, whose events may
+   * arrive after a profile is rewritten and immediately reopened.
+   */
+  public async invalidateIfChanged(uri: vscode.Uri, kind: DocumentKind) {
+    const key = this.key(uri, kind);
+    const entry = this.entries.get(key);
+    if (!entry) {
+      return;
+    }
+    const [before, now] = await Promise.all([entry.version, this.fs.version(uri)]);
+    if (before !== now) {
+      this.invalidate(key, entry);
+    }
+  }
+
+  /**
+   * Detaches an entry so the next acquire starts a new model. Existing
+   * references keep the old model until they're released.
+   */
+  private invalidate(key: string, entry: IEntry) {
+    if (this.entries.get(key) === entry) {
       this.entries.delete(key);
+    }
+    entry.watcher?.dispose();
+    entry.watcher = undefined;
+    if (entry.rc === 0) {
+      this.release(key, entry, true);
+    }
+  }
+
+  private release(key: string, entry: IEntry, force = false) {
+    if (entry.rc === 0 || force) {
+      clearTimeout(entry.closer);
+      if (this.entries.get(key) === entry) {
+        this.entries.delete(key);
+      }
+      entry.watcher?.dispose();
       entry.doc.dispose();
     }
+  }
+
+  private key(uri: vscode.Uri, kind: DocumentKind) {
+    return `${kind}:${uri.with({ query: '', fragment: '' }).toString()}`;
   }
 }
 

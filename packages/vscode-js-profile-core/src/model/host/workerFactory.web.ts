@@ -10,7 +10,7 @@ import type { DocumentKind, IWorkerOpenMessage, WorkerInboundMessage } from '../
 import { initWasm, WASM_FILE_NAME } from '../wasm';
 import { loadWasmSource } from '../worker/loadWasm';
 import { ModelWorker } from '../worker/modelWorker';
-import { errorProgress, IWorkerTransport, transferablesOf } from './transport';
+import { IWorkerTransport, transferablesOf, WorkerListeners } from './transport';
 
 export const MODEL_WORKER_FILE = 'modelWorker.web.js';
 
@@ -27,19 +27,19 @@ const createWebWorker = (url: string): IWorkerTransport | undefined => {
     return undefined;
   }
 
-  const listeners = new Set<(m: unknown) => void>();
-  const emit = (m: unknown) => listeners.forEach(l => l(m));
-  worker.addEventListener('message', e => emit(e.data));
+  const listeners = new WorkerListeners();
+  worker.addEventListener('message', e => listeners.emit(e.data));
   worker.addEventListener('error', e =>
-    emit(errorProgress(e.message || 'The profile worker failed to start')),
+    listeners.fail(e.message || 'The profile worker failed to start'),
   );
 
   return {
-    post: (m, transfer) => worker.postMessage(m, transfer ?? []),
-    onMessage: l => {
-      listeners.add(l);
-      return () => listeners.delete(l);
+    post: (m, transfer) => {
+      if (!listeners.failed) {
+        worker.postMessage(m, transfer ?? []);
+      }
     },
+    onMessage: l => listeners.add(l),
     terminate: () => worker.terminate(),
   };
 };

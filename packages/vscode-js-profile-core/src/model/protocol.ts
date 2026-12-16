@@ -425,12 +425,20 @@ export interface ModelRequest<K extends ModelMethodName = ModelMethodName> {
    * the default client, which has no filter unless it sets one.
    */
   clientId?: string;
+  /**
+   * Identifies one instance of a webview. Webviews that aren't retained when
+   * hidden are recreated with fresh request ids, so responses are tagged
+   * with the session of their request and clients ignore other sessions.
+   */
+  session?: string;
 }
 
 export interface ModelResponse<K extends ModelMethodName = ModelMethodName> {
   type: 'modelResponse';
   id: number;
   result: { ok: ModelResult<K> } | { err: string };
+  /** Echoes `ModelRequest.session`. */
+  session?: string;
 }
 
 /** Load progress, pushed from the model to the webview while parsing. */

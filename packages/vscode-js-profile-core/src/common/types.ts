@@ -82,6 +82,8 @@ export interface IRunCommand {
  */
 export interface IWebviewReadyMessage {
   type: 'ready';
+  /** Unique id of this webview instance (see `ModelRequest.session`). */
+  session?: string;
 }
 
 /** Messages from webviews to the extension host. */

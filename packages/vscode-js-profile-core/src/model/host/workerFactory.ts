@@ -8,7 +8,7 @@
 import * as vscode from 'vscode';
 import { Worker } from 'worker_threads';
 import type { DocumentKind, IWorkerOpenMessage } from '../protocol';
-import { errorProgress, IWorkerTransport, transferablesOf } from './transport';
+import { IWorkerTransport, transferablesOf, WorkerListeners } from './transport';
 
 export const MODEL_WORKER_FILE = 'modelWorker.js';
 
@@ -18,24 +18,24 @@ export const startModelWorker = async (
   kind: DocumentKind,
 ): Promise<IWorkerTransport> => {
   const worker = new Worker(vscode.Uri.joinPath(extensionUri, 'out', MODEL_WORKER_FILE).fsPath);
-  const listeners = new Set<(m: unknown) => void>();
-  const emit = (m: unknown) => listeners.forEach(l => l(m));
+  const listeners = new WorkerListeners();
   let terminated = false;
 
-  worker.on('message', emit);
-  worker.on('error', err => emit(errorProgress(err)));
+  worker.on('message', m => listeners.emit(m));
+  worker.on('error', err => listeners.fail(err));
   worker.on('exit', code => {
     if (!terminated) {
-      emit(errorProgress(`The profile worker exited unexpectedly (code ${code})`));
+      listeners.fail(`The profile worker exited unexpectedly (code ${code})`);
     }
   });
 
   const transport: IWorkerTransport = {
-    post: (m, transfer) => worker.postMessage(m, transfer),
-    onMessage: l => {
-      listeners.add(l);
-      return () => listeners.delete(l);
+    post: (m, transfer) => {
+      if (!listeners.failed) {
+        worker.postMessage(m, transfer);
+      }
     },
+    onMessage: l => listeners.add(l),
     terminate: () => {
       terminated = true;
       worker.terminate();

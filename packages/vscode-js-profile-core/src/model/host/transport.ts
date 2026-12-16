@@ -18,6 +18,42 @@ export const errorProgress = (error: unknown): IModelLoadProgress => ({
 });
 
 /** Buffers that can be transferred without detaching memory owned by others. */
+/**
+ * Tracks the listeners of a worker transport. Once the worker has failed, the
+ * failure is replayed to late subscribers, and `failed` lets the transport
+ * drop messages that the dead worker would never answer.
+ */
+export class WorkerListeners {
+  private readonly listeners = new Set<(m: unknown) => void>();
+  private failure?: IModelLoadProgress;
+
+  public get failed() {
+    return !!this.failure;
+  }
+
+  public emit(m: unknown) {
+    this.listeners.forEach(l => l(m));
+  }
+
+  /** Reports a terminal failure (worker error or exit), once. */
+  public fail(error: unknown) {
+    if (!this.failure) {
+      this.failure = errorProgress(error);
+      this.emit(this.failure);
+    }
+  }
+
+  public add(listener: (m: unknown) => void) {
+    this.listeners.add(listener);
+    if (this.failure) {
+      listener(this.failure);
+    }
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+}
+
 export const transferablesOf = (bytes: Uint8Array): ArrayBuffer[] =>
   bytes.buffer instanceof ArrayBuffer &&
   bytes.byteOffset === 0 &&
@@ -35,6 +71,7 @@ export class DeferredTransport implements IWorkerTransport {
   private queue: [unknown, ArrayBuffer[] | undefined][] = [];
   private inner?: IWorkerTransport;
   private terminated = false;
+  private failure?: IModelLoadProgress;
 
   constructor(start: Promise<IWorkerTransport>) {
     start.then(
@@ -50,20 +87,27 @@ export class DeferredTransport implements IWorkerTransport {
         }
         this.queue = [];
       },
-      err => this.emit(errorProgress(err)),
+      err => {
+        this.queue = [];
+        this.failure = errorProgress(err);
+        this.emit(this.failure);
+      },
     );
   }
 
   public post(message: unknown, transfer?: ArrayBuffer[]) {
     if (this.inner) {
       this.inner.post(message, transfer);
-    } else if (!this.terminated) {
+    } else if (!this.terminated && !this.failure) {
       this.queue.push([message, transfer]);
     }
   }
 
   public onMessage(listener: (message: unknown) => void) {
     this.listeners.add(listener);
+    if (this.failure) {
+      listener(this.failure);
+    }
     return () => {
       this.listeners.delete(listener);
     };

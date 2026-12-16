@@ -6,9 +6,9 @@ import * as vscode from 'vscode';
 import { executeProfileCommand } from '../command-execution';
 import { IOpenDocumentMessage, Message } from '../common/types';
 import type { ModelDocument } from '../model/host/modelDocument';
-import type { ModelRequest, ModelResponse } from '../model/protocol';
 import { openLocation } from '../open-location';
 import { reopenWithEditor, requireExtension } from '../reopenWithEditor';
+import { WebviewModelBridge } from './webviewBridge';
 import { renderWebviewHtml } from './webviewHtml';
 
 export interface IAttachWebviewOptions {
@@ -24,8 +24,6 @@ export interface IAttachWebviewOptions {
   consts?: Record<string, unknown>;
   title?: string;
 }
-
-const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
  * Wires a webview to a model: renders its HTML, forwards model requests and
@@ -53,25 +51,10 @@ export const attachModelWebview = ({
 
   disposables.push({ dispose: model.onProgress(post) });
 
-  // each webview gets its own client id, and so its own filter in the worker
-  const client = model.createSubClient();
-  disposables.push(client);
-
-  const handleModelRequest = async (req: ModelRequest) => {
-    let response: ModelResponse;
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const ok = await (client.call as any)(
-        req.method,
-        ...(Array.isArray(req.args) ? req.args : []),
-      );
-      response = { type: 'modelResponse', id: req.id, result: { ok } };
-    } catch (e) {
-      response = { type: 'modelResponse', id: req.id, result: { err: errorMessage(e) } };
-    }
-    post(response);
-  };
-
+  // each webview gets its own client id (and so its own filter in the worker),
+  // renewed whenever the webview is recreated
+  const bridge = new WebviewModelBridge(model, post);
+  disposables.push(bridge);
   const handleOpenDocument = async (message: IOpenDocumentMessage) => {
     let rootPath: string | undefined;
     if (model.kind !== 'heapsnapshot') {
@@ -101,12 +84,13 @@ export const attachModelWebview = ({
     webview.onDidReceiveMessage((message: Message) => {
       switch (message?.type) {
         case 'ready':
+          bridge.onReady(typeof message.session === 'string' ? message.session : undefined);
           if (model.progress) {
             post(model.progress);
           }
           return;
         case 'modelRequest':
-          handleModelRequest(message);
+          bridge.handleRequest(message);
           return;
         case 'openDocument':
           handleOpenDocument(message);

@@ -3,7 +3,7 @@
  *--------------------------------------------------------*/
 
 import * as vscode from 'vscode';
-import { acquireModel, IModelReference } from '../model/host/modelDocument';
+import { acquireModel, getModelRegistry, IModelReference } from '../model/host/modelDocument';
 import type { DocumentKind } from '../model/protocol';
 import type { ProfileCodeLensProvider } from '../profileCodeLensProvider';
 import { attachModelWebview } from './attachWebview';
@@ -53,11 +53,15 @@ export class ProfileEditorProvider implements vscode.CustomReadonlyEditorProvide
     );
   }
 
-  public openCustomDocument(uri: vscode.Uri): ProfileDocument {
+  public async openCustomDocument(uri: vscode.Uri): Promise<ProfileDocument> {
     const { kind, extensionUri, lenses } = this.options;
+    // re-parse if the profile was rewritten since it was last opened; the
+    // registry may come from another extension's (older) build, hence `?.`
+    await getModelRegistry().invalidateIfChanged?.(uri, kind);
     const ref = acquireModel(extensionUri, uri, kind);
     if (lenses && kind !== 'heapsnapshot') {
-      lenses.registerModel(acquireModel(extensionUri, uri, kind));
+      // non-owning: lenses go away once the last editor of the profile closes
+      lenses.registerModel(ref.model);
     }
 
     return new ProfileDocument(uri, ref);
