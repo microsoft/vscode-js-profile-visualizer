@@ -10,11 +10,12 @@
 // ../vscode-v8-heap-tools/fixtures next to this repo.
 
 import * as esbuild from 'esbuild';
-import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { root, wasmPath, webviewOptions, webWorkerOptions } from '../scripts/build.mjs';
 
 const require = createRequire(import.meta.url);
@@ -68,12 +69,24 @@ const safeJoin = (dir, name) => {
   return file.startsWith(dir + sep) ? file : undefined;
 };
 
-const listFixtures = () =>
-  existsSync(fixturesDir)
-    ? readdirSync(fixturesDir)
-        .filter(f => profileExtensions.has(extname(f)))
-        .map(name => ({ name, size: statSync(join(fixturesDir, name)).size }))
-    : [];
+// Larger committed fixtures are stored gzipped and served decompressed under their plain name.
+const gunzipFixture = name => gunzipSync(readFileSync(join(fixturesDir, name + '.gz')));
+
+const listFixtures = () => {
+  if (!existsSync(fixturesDir)) {
+    return [];
+  }
+  const files = readdirSync(fixturesDir);
+  const plain = files
+    .filter(f => profileExtensions.has(extname(f)))
+    .map(name => ({ name, size: statSync(join(fixturesDir, name)).size }));
+  const gzipped = files
+    .filter(f => f.endsWith('.gz') && profileExtensions.has(extname(f.slice(0, -3))))
+    .map(f => f.slice(0, -3))
+    .filter(name => !files.includes(name))
+    .map(name => ({ name, size: gunzipFixture(name).length }));
+  return [...plain, ...gzipped].sort((a, b) => a.name.localeCompare(b.name));
+};
 
 const handler = (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -86,6 +99,15 @@ const handler = (req, res) => {
   }
   if (path.startsWith('/fixtures/')) {
     const file = safeJoin(fixturesDir, path.slice('/fixtures/'.length));
+    if (file && !existsSync(file) && existsSync(file + '.gz')) {
+      const body = gunzipSync(readFileSync(file + '.gz'));
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': body.length,
+        'Cache-Control': 'no-store',
+      });
+      return res.end(body);
+    }
     return file ? sendFile(res, file) : res.writeHead(403).end();
   }
   if (path === '/v8_profile_wasm_bg.wasm') {

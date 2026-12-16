@@ -11,15 +11,8 @@
 // ../vscode-v8-heap-tools/fixtures next to this repo (like the playground).
 
 import * as esbuild from 'esbuild';
-import {
-  copyFileSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -56,6 +49,12 @@ export const stageExtensions = () => {
 const fixturesDir = resolve(
   process.env.PROFILE_FIXTURES || join(root, '..', 'vscode-v8-heap-tools', 'fixtures'),
 );
+
+/** Reads a fixture, falling back to its gzipped copy (larger committed fixtures are stored as .gz). */
+const readFixture = name =>
+  existsSync(join(fixturesDir, name))
+    ? readFileSync(join(fixturesDir, name))
+    : gunzipSync(readFileSync(join(fixturesDir, name + '.gz')));
 
 export const FIXTURES = [
   'small.cpuprofile',
@@ -126,7 +125,7 @@ export const prepareWorkspace = () => {
   mkdirSync(join(workspaceDir, '.vscode'), { recursive: true });
 
   for (const name of FIXTURES) {
-    copyFileSync(join(fixturesDir, name), join(workspaceDir, name));
+    writeFileSync(join(workspaceDir, name), readFixture(name));
   }
 
   const sample = join(workspaceDir, 'lens', 'sample.js');
@@ -139,7 +138,7 @@ export const prepareWorkspace = () => {
   // corrupt profiles: truncated JSON, and garbage
   const small = readFileSync(join(fixturesDir, 'small.cpuprofile'));
   writeFileSync(join(workspaceDir, 'truncated.cpuprofile'), small.subarray(0, small.length >> 1));
-  const snapshot = readFileSync(join(fixturesDir, 'issue183-crash.heapsnapshot'));
+  const snapshot = readFixture('issue183-crash.heapsnapshot');
   writeFileSync(
     join(workspaceDir, 'truncated.heapsnapshot'),
     snapshot.subarray(0, snapshot.length >> 1),

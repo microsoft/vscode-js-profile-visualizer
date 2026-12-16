@@ -2,10 +2,12 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import { dirname, join, resolve } from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { serialize } from 'v8';
+import { gunzipSync } from 'zlib';
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const heapTools = resolve(
@@ -47,10 +49,16 @@ export const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
 
 export const fixture = name => {
   const p = join(fixtures, name);
-  if (!existsSync(p)) {
-    throw new Error(`Missing fixture ${p}`);
+  if (existsSync(p)) {
+    return p;
   }
-  return p;
+  // Larger committed fixtures are stored gzipped; benchmarks read plain files.
+  if (existsSync(p + '.gz')) {
+    const out = join(tmpdir(), `bench-${name}`);
+    writeFileSync(out, gunzipSync(readFileSync(p + '.gz')));
+    return out;
+  }
+  throw new Error(`Missing fixture ${p}`);
 };
 
 export const fmtMs = ms => (ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${ms.toFixed(1)} ms`);

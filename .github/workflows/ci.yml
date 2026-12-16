@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 env:
   # The wasm models are built from microsoft/vscode-v8-heap-tools. Point this at
   # `main` once the profile-model work there is merged.
