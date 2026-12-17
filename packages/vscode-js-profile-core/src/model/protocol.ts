@@ -451,6 +451,8 @@ export const enum TraceMarkerKind {
   /** A task longer than 50ms on a main thread */
   LongTask = 10,
   Other = 11,
+  /** A layout shift (CLS contribution); \score\ holds the shift score. */
+  LayoutShift = 12,
 }
 
 export interface ITraceMarker {
@@ -461,6 +463,8 @@ export interface ITraceMarker {
   /** Duration for measures, interactions and long tasks. */
   dur?: number;
   threadId?: number;
+  /** For layout shifts: the shift score. */
+  score?: number;
   /** For interactions: the event type (click, keydown, ...) and phases (µs). */
   interaction?: {
     type: string;
@@ -589,6 +593,12 @@ export interface TraceMethods {
    * Returns the call tree info (with its own location table).
    */
   selectCallTree(threadId: number, start?: number, end?: number): ICallTreeInfo;
+  /**
+   * The location table of a thread's call tree (the same table
+   * \selectCallTree(threadId)\ returns), without changing the client's selection.
+   * Used to resolve JS frame \locationId\s in tracks.
+   */
+  getThreadLocations(threadId: number): ILocationTable;
   /** Sets the filter used to flag matching boxes in getTrack (flags & 4). Per client. */
   setFilter(filter: QueryExpr | null): { matchCount: number };
 }
