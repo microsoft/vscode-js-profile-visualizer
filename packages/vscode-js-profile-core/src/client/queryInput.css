@@ -1,0 +1,141 @@
+.wrapper {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 120px;
+  max-width: 640px;
+}
+
+.box {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  box-sizing: border-box;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+  padding: 0 2px 0 4px;
+}
+
+.box:focus-within {
+  border-color: var(--vscode-focusBorder);
+}
+
+.box.invalid {
+  border-color: var(--vscode-inputValidation-errorBorder);
+}
+
+.icon {
+  opacity: 0.7;
+  margin-right: 4px;
+  font-size: 14px !important;
+}
+
+.input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: none;
+  border: 0;
+  outline: 0;
+  color: inherit;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size, 13px);
+  padding: 0;
+  height: 100%;
+}
+
+.input::placeholder {
+  color: var(--vscode-input-placeholderForeground);
+}
+
+.badge {
+  flex-shrink: 0;
+  margin: 0 4px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+  white-space: nowrap;
+}
+
+.option {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 1px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.8;
+}
+
+.option:hover {
+  opacity: 1;
+  background: var(--vscode-inputOption-hoverBackground, rgba(90, 93, 94, 0.5));
+}
+
+.option:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.option[aria-pressed='true'] {
+  opacity: 1;
+  background: var(--vscode-inputOption-activeBackground);
+  border-color: var(--vscode-inputOption-activeBorder, transparent);
+  color: var(--vscode-inputOption-activeForeground);
+}
+
+.error {
+  position: absolute;
+  z-index: 20;
+  top: 100%;
+  left: 0;
+  right: 0;
+  padding: 4px 6px;
+  font-size: 12px;
+  background: var(--vscode-inputValidation-errorBackground);
+  border: 1px solid var(--vscode-inputValidation-errorBorder);
+  color: var(--vscode-inputValidation-errorForeground, inherit);
+}
+
+.help {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 4px);
+  right: 0;
+  width: min(440px, 90vw);
+  max-height: 60vh;
+  overflow: auto;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background));
+  color: var(--vscode-editorHoverWidget-foreground, inherit);
+  border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-widget-border, transparent));
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+  border-radius: 3px;
+}
+
+.help p {
+  margin: 4px 0;
+}
+
+.help table {
+  border-collapse: collapse;
+  margin: 4px 0;
+}
+
+.help td {
+  padding: 1px 8px 1px 0;
+  vertical-align: top;
+}
+
+.help code {
+  font-family: var(--vscode-editor-font-family);
+  color: var(--vscode-textPreformat-foreground);
+}

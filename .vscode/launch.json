@@ -7,27 +7,38 @@
   "configurations": [
     {
       "name": "Extension",
-      "type": "pwa-extensionHost",
+      "type": "extensionHost",
       "request": "launch",
       "runtimeExecutable": "${execPath}",
       "debugWebviews": true,
-      "rendererDebugOptions": {
-        "sourceMapPathOverrides": {
-          "webpack://?:*/../*": "${workspaceFolder}/packages/*",
-          "webpack://vscode-js-profile-table/./*": "${workspaceFolder}/packages/vscode-js-profile-table/*",
-          "webpack://vscode-js-profile-flame/./*": "${workspaceFolder}/packages/vscode-js-profile-flame/*"
-        }
-      },
-      "sourceMapPathOverrides": {
-        "webpack://?:*/../*": "${workspaceFolder}/packages/*",
-        "webpack://vscode-js-profile-table/./*": "${workspaceFolder}/packages/vscode-js-profile-table/*",
-        "webpack://vscode-js-profile-flame/./*": "${workspaceFolder}/packages/vscode-js-profile-flame/*"
-      },
+      "preLaunchTask": "npm: watch",
+      "outFiles": ["${workspaceFolder}/packages/*/out/**/*.js"],
       "args": [
         "--extensionDevelopmentPath=${workspaceFolder}/packages/vscode-js-profile-table",
         "--extensionDevelopmentPath=${workspaceFolder}/packages/vscode-js-profile-flame",
         "--extensionDevelopmentPath=${workspaceFolder}/../vscode-js-debug/out"
       ]
+    },
+    {
+      "name": "Extension (web)",
+      "type": "extensionHost",
+      "debugWebWorkerHost": true,
+      "request": "launch",
+      "preLaunchTask": "npm: watch",
+      "outFiles": ["${workspaceFolder}/packages/*/out/**/*.js"],
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}/packages/vscode-js-profile-table",
+        "--extensionDevelopmentPath=${workspaceFolder}/packages/vscode-js-profile-flame",
+        "--extensionDevelopmentKind=web"
+      ]
+    },
+    {
+      "name": "Playground",
+      "type": "chrome",
+      "request": "launch",
+      "preLaunchTask": "npm: playground",
+      "url": "http://localhost:5199/?fixture=small.cpuprofile&view=table",
+      "webRoot": "${workspaceFolder}/playground"
     }
   ]
 }

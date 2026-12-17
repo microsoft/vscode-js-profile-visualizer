@@ -2,8 +2,9 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import { IQuery, PropertyType } from '.';
+import type { QueryExpr } from '../model/protocol';
 import { operators } from './operators';
+import { PropertyType, QuerySchema } from './types';
 
 export class ParseError extends Error {
   constructor(
@@ -29,11 +30,8 @@ const enum Chars {
   Space = ' ',
 }
 
-const operatorTokens = new Set(
-  Object.values(operators)
-    .map(v => Object.keys(v))
-    .reduce((acc, v) => [...acc, ...v], []),
-);
+const operatorTokens = new Set(Object.values(operators).flatMap(v => Object.keys(v)));
+const operatorChars = new Set([...operatorTokens].flatMap(t => [...t]));
 
 export interface ILexed {
   token: Token;
@@ -94,7 +92,7 @@ export const lex = (expr: string) => {
         state = Token.Operator;
         break;
       case Token.Operator:
-        tokens.push(eat(Token.Operator, c => operatorTokens.has(c)));
+        tokens.push(eat(Token.Operator, c => operatorChars.has(c)));
         state = Token.Value;
         break;
       case Token.Value:
@@ -117,16 +115,41 @@ export const lex = (expr: string) => {
   return tokens;
 };
 
-export const compile = <T>(lexed: ILexed[], query: IQuery<T>, ops = operators) => {
-  const filterList: ((model: T) => boolean)[] = [];
+export interface ICompileOptions {
+  /** Whether free text is a regular expression. */
+  regex?: boolean;
+  /** Whether free text matches case-sensitively. */
+  caseSensitive?: boolean;
+}
+
+const checkRegex = (source: string, flags: string, index: number) => {
+  try {
+    new RegExp(source, flags);
+  } catch (e) {
+    throw new ParseError(`Invalid regular expression: ${(e as Error).message}`, index);
+  }
+};
+
+/**
+ * Compiles lexed tokens into the protocol query AST, evaluated by the model.
+ * Returns null for an empty query. Throws a {@link ParseError} on invalid input.
+ */
+export const compile = (
+  lexed: ILexed[],
+  schema: QuerySchema,
+  { regex = false, caseSensitive = false }: ICompileOptions = {},
+): QueryExpr | null => {
+  const exprs: QueryExpr[] = [];
   const text: string[] = [];
   for (let i = 0; i < lexed.length; i++) {
     const token = lexed[i];
     switch (token.token) {
       case Token.Column:
-        const prop = query.datasource.properties[token.text];
-        if (!prop) {
-          const available = Object.keys(query.datasource.properties).join(', ');
+        const column = schema[token.text];
+        if (!column || !Object.prototype.hasOwnProperty.call(schema, token.text)) {
+          const available = Object.keys(schema)
+            .map(c => `@${c}`)
+            .join(', ');
           throw new ParseError(`Unknown column @${token.text}, have: ${available}`, token.start);
         }
 
@@ -135,20 +158,50 @@ export const compile = <T>(lexed: ILexed[], query: IQuery<T>, ops = operators) =
           throw new ParseError(`Missing operator for column @${token.text}`, token.start);
         }
 
-        if (!ops[prop.type][op.text]) {
+        const compareOp = operators[column.type][op.text];
+        if (!compareOp) {
           throw new ParseError(
-            `Unknown operator for @${token.text}, have: ${Object.keys(ops[prop.type]).join(', ')}`,
+            `Unknown operator for @${token.text}, have: ${Object.keys(operators[column.type]).join(
+              ', ',
+            )}`,
             op.start,
           );
         }
 
         const value = lexed[++i];
         if (value?.token !== Token.Value) {
-          throw new ParseError(`Missing operand for column @${value.text}`, token.start);
+          throw new ParseError(`Missing operand for column @${token.text}`, token.start);
         }
 
-        const compiled = ops[prop.type][op.text](value.text) as (a: unknown) => boolean;
-        filterList.push(m => compiled(prop.accessor(m)));
+        const property = column.property ?? token.text;
+        if (column.type === PropertyType.Number) {
+          const n = Number(value.text);
+          if (value.text.trim() === '' || isNaN(n)) {
+            throw new ParseError(`Expected a number for @${token.text}`, value.start);
+          }
+          exprs.push({ type: 'compare', property, op: compareOp, value: n, caseSensitive: true });
+        } else if (compareOp === '~') {
+          // accepts either /pattern/flags or a bare pattern
+          const m = /^\/(.+)\/([a-z]*)$/.exec(value.text);
+          const source = m ? m[1] : value.text;
+          const flags = m ? m[2] : '';
+          checkRegex(source, flags, value.start);
+          exprs.push({
+            type: 'compare',
+            property,
+            op: '~',
+            value: source,
+            caseSensitive: !flags.includes('i'),
+          });
+        } else {
+          exprs.push({
+            type: 'compare',
+            property,
+            op: compareOp,
+            value: value.text,
+            caseSensitive: true,
+          });
+        }
         break;
       case Token.Text:
         text.push(token.text.trim());
@@ -160,21 +213,34 @@ export const compile = <T>(lexed: ILexed[], query: IQuery<T>, ops = operators) =
 
   const joinedText = text.join(' ').trim();
   if (joinedText) {
-    const re =
-      `/${query.regex ? joinedText : reEscape(joinedText)}/` + (query.caseSensitive ? '' : 'i');
-    const compiled = ops[PropertyType.String]['~='](re);
-    filterList.push(m => compiled(query.datasource.genericMatchStr(m)));
+    if (regex) {
+      checkRegex(joinedText, caseSensitive ? '' : 'i', 0);
+    }
+    exprs.push({ type: 'text', value: joinedText, regex, caseSensitive });
   }
 
-  return (model: T) => {
-    for (const test of filterList) {
-      if (!test(model)) {
-        return false;
-      }
-    }
+  if (exprs.length === 0) {
+    return null;
+  }
 
-    return true;
-  };
+  return exprs.length === 1 ? exprs[0] : { type: 'and', exprs };
 };
 
-const reEscape = (str: string) => str.replace(/[.*+\-?^${}()|[\]\\]/g, '\\$&'); // CC0 from MDN
+/** Parses a query string into the protocol AST. See {@link compile}. */
+export const parseQuery = (input: string, schema: QuerySchema, options?: ICompileOptions) =>
+  compile(lex(input), schema, options);
+
+/** A hint describing the query syntax, for placeholders and tooltips (#92). */
+export const queryHelp = (schema: QuerySchema) => {
+  const columns = Object.entries(schema)
+    .map(([name, def]) => (def.description ? `@${name} (${def.description})` : `@${name}`))
+    .join(', ');
+  const example = Object.entries(schema).find(([, d]) => d.type === PropertyType.Number)?.[0];
+  return (
+    'Filter by text, or by column with @column<op>value. ' +
+    `Columns: ${columns}. ` +
+    'Operators: = != < <= > >= for numbers; = != ~= (regex, e.g. /^foo/i) for text. ' +
+    'Quote values with spaces. ' +
+    (example ? `Example: @${example}>1000 render` : '')
+  ).trim();
+};

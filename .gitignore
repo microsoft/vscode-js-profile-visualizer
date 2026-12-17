@@ -2,3 +2,6 @@ out
 node_modules
 .vscode-test/
 *.vsix
+test-results/
+playwright-report/
+.vscode-test-web/

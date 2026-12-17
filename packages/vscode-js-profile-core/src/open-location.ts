@@ -2,12 +2,12 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import { Protocol as Cdp } from 'devtools-protocol';
 import { tmpdir } from 'os';
 import { resolve } from 'path';
 import * as vscode from 'vscode';
 import { DebugProtocol as Dap } from 'vscode-debugprotocol';
 import { executeProfileCommand } from './command-execution';
+import type { ICallFrameLite } from './common/types';
 import { DownloadFileProvider } from './download-file-provider';
 import { ISourceLocation } from './location-mapping';
 import { properRelative } from './path';
@@ -45,7 +45,7 @@ export const openLocation = async ({
   rootPath: string | undefined;
   location?: ISourceLocation;
   viewColumn?: vscode.ViewColumn;
-  callFrame?: Cdp.Runtime.CallFrame;
+  callFrame?: ICallFrameLite;
 }) => {
   if (location) {
     if (await showPositionInFile(rootPath, location, viewColumn)) {
@@ -102,7 +102,7 @@ const showPositionInFile = async (
 };
 
 const showPositionInUrl = async (
-  { url: rawUrl, lineNumber, columnNumber }: Cdp.Runtime.CallFrame,
+  { url: rawUrl, lineNumber, columnNumber }: ICallFrameLite,
   viewColumn?: vscode.ViewColumn,
 ) => {
   let url: URL;

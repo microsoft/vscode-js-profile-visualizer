@@ -3,8 +3,8 @@
  *--------------------------------------------------------*/
 
 import { Protocol as Cdp } from 'devtools-protocol';
-import { GraphRPCCall } from '../heapsnapshot/rpc';
 import { ISourceLocation } from '../location-mapping';
+import type { DocumentKind, ISourceLocationLite, ModelRequest } from '../model/protocol';
 
 export interface IAnnotationLocation {
   callFrame: Cdp.Runtime.CallFrame;
@@ -34,13 +34,23 @@ export interface IJsDebugAnnotations {
   };
 }
 
+/** The parts of a CDP call frame needed to open it. */
+export type ICallFrameLite = Pick<
+  Cdp.Runtime.CallFrame,
+  'functionName' | 'url' | 'lineNumber' | 'columnNumber'
+>;
+
 /**
- * Request from the webview to open a document
+ * Request from the webview to open a document. Webviews know call frames and
+ * source locations from the model's location table (`ICallTreeInfo.locations`).
  */
 export interface IOpenDocumentMessage {
   type: 'openDocument';
+  /** Legacy DAP-style source location. */
   location?: ISourceLocation;
-  callFrame?: Cdp.Runtime.CallFrame;
+  /** Source location from the model's location table. */
+  src?: ISourceLocationLite;
+  callFrame?: ICallFrameLite;
   toSide: boolean;
 }
 
@@ -57,8 +67,7 @@ export interface IReopenWithEditor {
 }
 
 /**
- * Reopens the current document with the given editor, optionally only if
- * the given extension is installed.
+ * Runs a command, optionally only if the given extension is installed.
  */
 export interface IRunCommand {
   type: 'command';
@@ -68,11 +77,35 @@ export interface IRunCommand {
 }
 
 /**
- * Calls a graph method, used in the heapsnapshot.
+ * Sent by the webview once its script has loaded and it is listening for
+ * messages. The host then (re)sends the latest load progress.
  */
-export interface ICallHeapGraph {
-  type: 'callGraph';
-  inner: GraphRPCCall;
+export interface IWebviewReadyMessage {
+  type: 'ready';
+  /** Unique id of this webview instance (see `ModelRequest.session`). */
+  session?: string;
 }
 
-export type Message = IOpenDocumentMessage | IRunCommand | IReopenWithEditor | ICallHeapGraph;
+/** Messages from webviews to the extension host. */
+export type Message =
+  | IOpenDocumentMessage
+  | IRunCommand
+  | IReopenWithEditor
+  | IWebviewReadyMessage
+  | ModelRequest;
+
+/** Id of the `<script type="application/json">` element holding the {@link IWebviewConfig}. */
+export const WEBVIEW_CONFIG_ID = 'profile-visualizer-config';
+
+/** Small config embedded in the webview HTML. Never contains the model. */
+export interface IWebviewConfig {
+  kind: DocumentKind;
+  /** View type of the editor or panel hosting the webview. */
+  viewType: string;
+  /** URI of the profile document. */
+  documentUri: string;
+  /** Query string the document was opened with (see `IReopenWithEditor.withQuery`). */
+  query: string;
+  /** Extra view-specific constants, e.g. `SNAPSHOT_INDEX` for the retainers view. */
+  consts: Record<string, unknown>;
+}

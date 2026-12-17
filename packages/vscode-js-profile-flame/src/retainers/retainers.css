@@ -1,0 +1,98 @@
+.icicle {
+  position: relative;
+  flex: 1;
+  min-height: 60px;
+  overflow: auto;
+  outline: none;
+}
+
+.icicle:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--vscode-focusBorder);
+}
+
+.canvas {
+  position: relative;
+  min-width: 100%;
+}
+
+.node {
+  position: absolute;
+  box-sizing: border-box;
+  height: 21px;
+  padding: 0 4px;
+  border-right: 1px solid var(--vscode-editor-background);
+  border-bottom: 1px solid var(--vscode-editor-background);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.node:hover {
+  filter: brightness(1.15);
+}
+
+.node.selected {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+.node.weak {
+  opacity: 0.55;
+}
+
+.node .edge {
+  opacity: 0.8;
+}
+
+.node .size {
+  opacity: 0.75;
+  margin-left: 4px;
+}
+
+.more {
+  position: absolute;
+  height: 20px;
+  font-size: 11px;
+  line-height: 20px;
+  padding: 0 4px;
+  border: 1px dashed var(--vscode-descriptionForeground);
+  box-sizing: border-box;
+  color: var(--vscode-descriptionForeground);
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: inherit;
+}
+
+.more:hover {
+  color: var(--vscode-foreground);
+  border-color: var(--vscode-focusBorder);
+}
+
+.depth {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.path {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 4px;
+}

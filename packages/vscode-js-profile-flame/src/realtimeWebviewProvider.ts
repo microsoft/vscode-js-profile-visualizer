@@ -3,7 +3,7 @@
  *--------------------------------------------------------*/
 
 import * as vscode from 'vscode';
-import { makeNonce, nonceHeader } from 'vscode-js-profile-core/out/nonce';
+import { makeNonce, nonceHeader } from 'vscode-js-profile-core/src/nonce';
 import { FromWebViewMessage, MessageType } from './realtime/protocol';
 import { RealtimeSessionTracker } from './realtimeSessionTracker';
 
@@ -41,15 +41,19 @@ export class RealtimeWebviewProvider implements vscode.WebviewViewProvider {
     const scriptUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, 'out', 'realtime.bundle.js'),
     );
+    const styleUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this.extensionUri, 'out', 'realtime.bundle.css'),
+    );
     const nonce = makeNonce();
 
     return `<!DOCTYPE html>
 			<html lang="en">
 			<head>
 				<meta charset="UTF-8">
-        ${nonceHeader(nonce)}
+        ${nonceHeader(nonce, webview.cspSource)}
 				<meta name="viewport" content="width=device-width, initial-scale=1.0">
 				<title>Realtime Performance</title>
+				<link rel="stylesheet" href="${styleUri}">
 			</head>
       <body>
 				<script nonce="${nonce}" src="${scriptUri}"></script>

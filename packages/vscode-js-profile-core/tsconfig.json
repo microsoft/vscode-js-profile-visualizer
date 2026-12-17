@@ -3,6 +3,6 @@
   "include": ["src"],
   "compilerOptions": {
     "outDir": "out",
-    "declaration": true,
+    "noEmit": true,
   }
 }

@@ -12,6 +12,17 @@ export interface IPropertyToPrimitiveType {
   [PropertyType.String]: string;
 }
 
+/** A column users can filter on with `@column`. */
+export interface IColumnDefinition {
+  type: PropertyType;
+  /** Protocol property name, if different from the column name (an alias). */
+  property?: string;
+  description?: string;
+}
+
+/** The set of `@columns` available for a kind of document. */
+export type QuerySchema = { [column: string]: IColumnDefinition };
+
 export interface IBasePropertyDefinition<TNode, TProp extends PropertyType> {
   type: TProp;
   accessor: (node: TNode) => IPropertyToPrimitiveType[TProp];
