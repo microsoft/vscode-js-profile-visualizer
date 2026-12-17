@@ -8,7 +8,7 @@ import * as vscode from 'vscode';
 /** Shape of `ModelRegistry.stats()` in core/src/model/host/modelDocument.ts. */
 interface IRegistryStats {
   started: number;
-  open: { key: string; refs: number; phase?: string; error?: string }[];
+  open: { key: string; refs: number; phase?: string; error?: string; diagnostics?: string[] }[];
 }
 
 const REGISTRY_KEY = '__jsProfileVisualizerModelRegistry_v2';
@@ -360,6 +360,8 @@ describe('profile visualizers in VS Code', () => {
       assert.strictEqual(e.phase, 'ready', e.error);
       assert.strictEqual(stats().started - before, 1, 'expected exactly one model to start');
       assert.strictEqual(e.refs, 2);
+      // decompressed with Node's zlib in the worker, not by the wasm
+      assert.match((e.diagnostics ?? []).join('\n'), /decompressing with native gunzip/);
     });
 
     it('opens Trace-*.json.gz in the timeline by default', async function () {

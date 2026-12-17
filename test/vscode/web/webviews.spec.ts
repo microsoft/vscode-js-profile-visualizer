@@ -171,6 +171,8 @@ test.describe('profile visualizers in VS Code for the web', () => {
       'trace fixture not available',
     );
     const w = watch(page);
+    const logs: string[] = [];
+    page.on('worker', worker => worker.on('console', m => logs.push(m.text())));
     await openWorkbench(page);
     await openFile(page, name);
 
@@ -181,8 +183,9 @@ test.describe('profile visualizers in VS Code for the web', () => {
     await expect(table.getByTestId('call-tree').getByTestId('fn').first()).toBeVisible();
     await expect(table.getByTestId('status')).not.toHaveClass(/error/);
 
-    // read and parsed once for both editors, in a Web Worker
+    // read and parsed once for both editors, in a Web Worker, which gunzips natively
     expect(w.reads.get(name)).toBe(1);
+    await expect.poll(() => logs.join('\n')).toContain('decompressing with native gunzip');
     expect(w.assets.get('modelWorker.web.js')).toBe(1);
     expectClean(w);
   });

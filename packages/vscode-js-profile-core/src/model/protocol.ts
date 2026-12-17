@@ -735,4 +735,13 @@ export type WorkerInboundMessage =
   | IWorkerReleaseClientMessage
   | ModelRequest;
 
-export type WorkerOutboundMessage = ModelResponse | IModelLoadProgress;
+/**
+ * Diagnostics from the worker about how a document was loaded (e.g. which
+ * gzip decompressor was used, load timings). Not forwarded to webviews.
+ */
+export interface IModelDiagnostic {
+  type: 'modelDiagnostic';
+  message: string;
+}
+
+export type WorkerOutboundMessage = ModelResponse | IModelLoadProgress | IModelDiagnostic;

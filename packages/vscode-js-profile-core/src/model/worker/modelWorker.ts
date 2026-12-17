@@ -22,6 +22,7 @@ import type {
   IInitializedWasm,
   ITraceModelWasm,
 } from '../wasm';
+import { decompressIfGzip, Gunzip } from './gunzip';
 import { TraceCallTrees } from './traceCallTrees';
 
 /**
@@ -78,6 +79,11 @@ export interface IModelWorkerEnv {
   streamThreshold?: number;
   /** Overrides the number of cached trace call trees, for tests. */
   traceCallTreeCacheSize?: number;
+  /**
+   * Native gzip decompressor. Gzipped documents are decompressed with it
+   * before parsing; without it, the wasm parsers gunzip them (more slowly).
+   */
+  gunzip?: Gunzip;
 }
 
 export interface IDocumentSource {
@@ -86,6 +92,11 @@ export interface IDocumentSource {
   /** The whole contents, if already in memory. */
   whole?: Uint8Array;
   chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>;
+  /**
+   * Bytes of the source consumed so far, for progress, when `chunks` don't
+   * map 1:1 to the source (e.g. decompressed). Defaults to the chunks' size.
+   */
+  consumed?: () => number;
 }
 
 /**
@@ -227,8 +238,8 @@ export class ModelWorker {
           () => {
             this.timings.ready = now();
             const t = this.timings;
-            console.info(
-              `[js-profile-visualizer] ${message.kind} model ready in ${ms(t.ready - t.open)}ms ` +
+            this.diagnostic(
+              `${message.kind} model ready in ${ms(t.ready - t.open)}ms ` +
                 `(wasm ${ms(t.wasm - t.open)}ms, parse ${ms(t.ready - t.wasm)}ms)`,
             );
             this.progress({ type: 'modelProgress', phase: 'ready', progress: 1 });
@@ -269,6 +280,12 @@ export class ModelWorker {
       model.callTrees.dispose();
     }
     model?.model.free();
+  }
+
+  /** Logs, and tells the host (for diagnostics and tests). */
+  private diagnostic(message: string) {
+    console.info(`[js-profile-visualizer] ${message}`);
+    this.env.post({ type: 'modelDiagnostic', message });
   }
 
   private progress(p: IModelLoadProgress, throttle = false) {
@@ -315,11 +332,12 @@ export class ModelWorker {
     for await (const chunk of source.chunks) {
       read += chunk.length;
       yield chunk;
+      const consumed = source.consumed?.() ?? read;
       this.progress(
         {
           type: 'modelProgress',
           phase,
-          progress: source.size ? Math.min(1, read / source.size) : -1,
+          progress: source.size ? Math.min(1, consumed / source.size) : -1,
         },
         true,
       );
@@ -331,7 +349,9 @@ export class ModelWorker {
     const wasm = await this.env.loadWasm(msg.wasm);
     this.timings.wasm = now();
     this.memory = wasm.memory;
-    const source = await this.source(msg);
+    const source = await decompressIfGzip(await this.source(msg), this.env.gunzip, path =>
+      this.diagnostic(`gzipped ${msg.kind}, decompressing with ${path} gunzip`),
+    );
 
     if (msg.kind === 'trace') {
       return this.openTrace(wasm, source);
@@ -339,9 +359,7 @@ export class ModelWorker {
 
     if (shouldStreamParse(msg.kind, source.size, this.env.streamThreshold)) {
       if (msg.kind !== 'heapsnapshot') {
-        console.info(
-          `[js-profile-visualizer] streaming parse of a ${msg.kind} (${source.size} bytes)`,
-        );
+        this.diagnostic(`streaming parse of a ${msg.kind} (${source.size} bytes)`);
       }
       // feed the parser incrementally, never holding the whole file in memory
       const parser =

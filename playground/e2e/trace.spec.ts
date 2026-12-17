@@ -21,13 +21,17 @@ test.describe('performance traces', () => {
 
   test('table shows the call tree of the selected thread', async ({ page }) => {
     const errors: string[] = [];
+    const logs: string[] = [];
     page.on('pageerror', e => errors.push(e.message));
+    page.on('worker', w => w.on('console', m => logs.push(m.text())));
     await page.goto(`/?fixture=${TRACE}&view=table`);
 
     const picker = page.getByTestId('thread-picker');
     await expect(picker).toBeVisible({ timeout: 30_000 });
     const rows = page.getByTestId('call-tree').getByTestId('fn');
     await expect(rows.first()).toBeVisible();
+    // the gzipped trace is decompressed by DecompressionStream, not the wasm
+    expect(logs.join('\n')).toContain('decompressing with native gunzip');
     await expect(page.getByTestId('status')).not.toHaveClass(/error/);
 
     // switch to another thread with samples, if any
