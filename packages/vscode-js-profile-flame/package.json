@@ -54,6 +54,41 @@
             "filenamePattern": "*.heapprofile"
           }
         ]
+      },
+      {
+        "viewType": "jsProfileVisualizer.trace.flame",
+        "displayName": "Performance Trace Timeline",
+        "priority": "default",
+        "selector": [
+          {
+            "filenamePattern": "Trace-*.json"
+          },
+          {
+            "filenamePattern": "Trace-*.json.gz"
+          },
+          {
+            "filenamePattern": "*.trace.json"
+          },
+          {
+            "filenamePattern": "*.trace.json.gz"
+          }
+        ]
+      },
+      {
+        "viewType": "jsProfileVisualizer.trace.flame.any",
+        "displayName": "Performance Trace Timeline (any JSON file)",
+        "priority": "option",
+        "selector": [
+          {
+            "filenamePattern": "*.json"
+          },
+          {
+            "filenamePattern": "*.json.gz"
+          },
+          {
+            "filenamePattern": "node_trace.*.log"
+          }
+        ]
       }
     ],
     "views": {
@@ -97,6 +132,24 @@
         {
           "command": "vscode-js-profile-flame.splitCharts",
           "when": "debugType =~ /^pwa-/ && !vscodeJsProfileFlameSplitCharts"
+        },
+        {
+          "command": "jsProfileVisualizer.trace.open",
+          "when": "resourceScheme && resourceFilename =~ /\\.json(\\.gz)?$/i"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "jsProfileVisualizer.trace.open",
+          "when": "resourceFilename =~ /\\.json(\\.gz)?$/i",
+          "group": "navigation@20"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "jsProfileVisualizer.trace.open",
+          "when": "resourceFilename =~ /\\.json(\\.gz)?$/i",
+          "group": "1_open@20"
         }
       ]
     },
@@ -118,6 +171,11 @@
         "category": "Debug",
         "title": "Split Realtime Metrics to Separate Charts",
         "icon": "$(expand-all)"
+      },
+      {
+        "command": "jsProfileVisualizer.trace.open",
+        "title": "Open as Performance Trace",
+        "category": "Profile Visualizer"
       }
     ],
     "configuration": [

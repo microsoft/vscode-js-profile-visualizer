@@ -3,6 +3,8 @@
  *--------------------------------------------------------*/
 
 import { expect, Frame, Page, test } from '@playwright/test';
+import { existsSync } from 'fs';
+import { join } from 'path';
 
 const TABLE = 'ms-vscode.vscode-js-profile-table';
 const FLAME = 'ms-vscode.vscode-js-profile-flame';
@@ -158,6 +160,30 @@ test.describe('profile visualizers in VS Code for the web', () => {
       .poll(() => logs.find(l => /profile model worker: /.test(l)), { timeout: 10_000 })
       .toMatch(/profile model worker: blob/);
     expect(w.assets.get('v8_profile_wasm_bg.wasm')).toBe(1);
+    expectClean(w);
+  });
+
+  test('opens a performance trace in the timeline, then the table', async ({ page }) => {
+    // copied into the workspace by test/vscode/setup.mjs when the fixture exists
+    const name = 'Trace-20261217T102700.json.gz';
+    test.skip(
+      !existsSync(join(__dirname, '..', '..', '..', '.vscode-test', 'workspace', name)),
+      'trace fixture not available',
+    );
+    const w = watch(page);
+    await openWorkbench(page);
+    await openFile(page, name);
+
+    // Trace-*.json.gz opens in the timeline by default
+    const timeline = await webview(page, FLAME, 'trace-view');
+    await timeline.getByTestId('open-table').click();
+    const table = await webview(page, TABLE, 'thread-picker');
+    await expect(table.getByTestId('call-tree').getByTestId('fn').first()).toBeVisible();
+    await expect(table.getByTestId('status')).not.toHaveClass(/error/);
+
+    // read and parsed once for both editors, in a Web Worker
+    expect(w.reads.get(name)).toBe(1);
+    expect(w.assets.get('modelWorker.web.js')).toBe(1);
     expectClean(w);
   });
 

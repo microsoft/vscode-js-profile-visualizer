@@ -2,18 +2,22 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import type { IBoxLayer } from './boxes';
+import type { AnyLayer, IBoxLayer } from './boxes';
 import { rowRange } from './boxes';
 import type { IRange } from './viewport';
 
 /** One layer of boxes to draw, clipped to the given CSS-pixel x ranges. */
-export interface ILayerDraw {
-  layer: IBoxLayer;
+export interface ILayerDraw<L extends AnyLayer = IBoxLayer> {
+  layer: L;
   /** RGBA bytes per box. */
   colors: Uint8Array;
   /** Bumped whenever `colors` changes. */
   colorsVersion: number;
   clips: [number, number][];
+  /** Overrides {@link IFrame.top} for this layer, e.g. for one track of a timeline. */
+  top?: number;
+  /** Vertical clip in CSS px; defaults to [frame.clipTop, frame.height]. */
+  clipY?: [number, number];
 }
 
 export interface IFrame {
@@ -33,7 +37,7 @@ export interface IBoxRenderer {
   readonly kind: 'webgl' | 'canvas2d';
   readonly canvas: HTMLCanvasElement;
   resize(width: number, height: number, dpr: number): void;
-  draw(frame: IFrame, layers: ILayerDraw[]): void;
+  draw(frame: IFrame, layers: ILayerDraw<AnyLayer>[]): void;
   release(layerId: number): void;
   dispose(): void;
 }
@@ -142,7 +146,7 @@ class WebGlRenderer implements IBoxRenderer {
     this.canvas.height = Math.max(1, Math.round(height * dpr));
   }
 
-  private upload(draw: ILayerDraw) {
+  private upload(draw: ILayerDraw<AnyLayer>) {
     const { gl } = this;
     let entry = this.gpu.get(draw.layer.id);
     if (!entry) {
@@ -182,23 +186,27 @@ class WebGlRenderer implements IBoxRenderer {
     return entry;
   }
 
-  public draw(frame: IFrame, layers: ILayerDraw[]) {
+  public draw(frame: IFrame, layers: ILayerDraw<AnyLayer>[]) {
     const { gl } = this;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.disable(gl.SCISSOR_TEST);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(this.program);
     gl.uniform2f(this.uCanvas, frame.width, frame.height);
-    gl.uniform3f(this.uRows, frame.rowHeight, frame.top, frame.dpr);
     gl.enable(gl.SCISSOR_TEST);
 
     const { dpr } = frame;
-    const scissorY = 0;
-    const scissorH = Math.max(0, Math.round((frame.height - frame.clipTop) * dpr));
     for (const draw of layers) {
       if (!draw.layer.boxes.x1.length) {
         continue;
       }
+      const [clipTop, clipBottom] = draw.clipY ?? [frame.clipTop, frame.height];
+      const scissorY = Math.max(0, Math.round((frame.height - clipBottom) * dpr));
+      const scissorH = Math.max(0, Math.round((clipBottom - clipTop) * dpr));
+      if (scissorH <= 0) {
+        continue;
+      }
+      gl.uniform3f(this.uRows, frame.rowHeight, draw.top ?? frame.top, frame.dpr);
       const entry = this.upload(draw);
       const origin = draw.layer.query.start;
       gl.uniform2f(this.uView, frame.view.start - origin, frame.view.end - origin);
@@ -247,7 +255,7 @@ class Canvas2dRenderer implements IBoxRenderer {
     this.canvas.height = Math.max(1, Math.round(height * dpr));
   }
 
-  public draw(frame: IFrame, layers: ILayerDraw[]) {
+  public draw(frame: IFrame, layers: ILayerDraw<AnyLayer>[]) {
     const { ctx } = this;
     const { dpr, view, width, rowHeight } = frame;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -255,23 +263,29 @@ class Canvas2dRenderer implements IBoxRenderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const scale = width / (view.end - view.start);
     const onePx = 1 / dpr;
-    const firstRow = Math.max(0, Math.floor((frame.clipTop - frame.top) / rowHeight));
-    const lastRow = Math.ceil((frame.height - frame.top) / rowHeight);
-
-    for (const { layer, colors, clips } of layers) {
+    for (const { layer, colors, clips, top = frame.top, clipY } of layers) {
       const { x1, x2 } = layer.boxes;
+      const [clipTop, clipBottom] = clipY ?? [frame.clipTop, frame.height];
+      if (clipBottom <= clipTop) {
+        continue;
+      }
+      const firstRow = Math.max(0, Math.floor((clipTop - top) / rowHeight));
+      const lastRow = Math.ceil((clipBottom - top) / rowHeight);
       for (const [a, b] of clips) {
         ctx.save();
         ctx.beginPath();
-        ctx.rect(a, frame.clipTop, b - a, frame.height - frame.clipTop);
+        ctx.rect(a, clipTop, b - a, clipBottom - clipTop);
         ctx.clip();
         const start = view.start + a / scale;
         const end = view.start + b / scale;
         let lastColor = -1;
         for (let d = firstRow; d <= lastRow; d++) {
           const [from, to] = rowRange(layer, d, start, end);
-          const y = frame.top + d * rowHeight;
+          const y = top + d * rowHeight;
           for (let i = from; i < to; i++) {
+            if (colors[i * 4 + 3] === 0) {
+              continue; // transparent, e.g. idle
+            }
             const color = (colors[i * 4] << 16) | (colors[i * 4 + 1] << 8) | colors[i * 4 + 2];
             if (color !== lastColor) {
               ctx.fillStyle = `#${color.toString(16).padStart(6, '0')}`;

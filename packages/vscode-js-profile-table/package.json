@@ -60,6 +60,22 @@
             "filenamePattern": "*.heapsnapshot"
           }
         ]
+      },
+      {
+        "viewType": "jsProfileVisualizer.trace.table",
+        "displayName": "Performance Trace Call Tree Table",
+        "priority": "option",
+        "selector": [
+          {
+            "filenamePattern": "*.json"
+          },
+          {
+            "filenamePattern": "*.json.gz"
+          },
+          {
+            "filenamePattern": "node_trace.*.log"
+          }
+        ]
       }
     ],
     "commands": [

@@ -11,11 +11,18 @@ import type {
   ModelRequest,
   ModelResponse,
   QueryExpr,
+  TraceMethods,
   WasmSource,
   WorkerInboundMessage,
   WorkerOutboundMessage,
 } from '../protocol';
-import type { ICallTreeModelWasm, IHeapSnapshotWasm, IInitializedWasm } from '../wasm';
+import type {
+  ICallTreeModelWasm,
+  IHeapSnapshotWasm,
+  IInitializedWasm,
+  ITraceModelWasm,
+} from '../wasm';
+import { TraceCallTrees } from './traceCallTrees';
 
 /**
  * Methods that may be invoked on each model. Keeping an explicit allowlist
@@ -47,6 +54,16 @@ const heapMethods: Record<keyof HeapSnapshotMethods, true> = {
   findById: true,
 };
 
+const traceMethods: Record<keyof TraceMethods, true> = {
+  getInfo: true,
+  getTrack: true,
+  getTrackBoxDetails: true,
+  getSummary: true,
+  getActivity: true,
+  selectCallTree: true,
+  setFilter: true,
+};
+
 export interface IModelWorkerEnv {
   post(message: WorkerOutboundMessage, transfer?: ArrayBuffer[]): void;
   /** Loads and instantiates the wasm module. */
@@ -58,6 +75,8 @@ export interface IModelWorkerEnv {
   openFile?(path: string): Promise<IDocumentSource>;
   /** Overrides {@link STREAMING_CPU_PROFILE_THRESHOLD}, for tests. */
   streamThreshold?: number;
+  /** Overrides the number of cached trace call trees, for tests. */
+  traceCallTreeCacheSize?: number;
 }
 
 export interface IDocumentSource {
@@ -75,18 +94,58 @@ export interface IDocumentSource {
 export const STREAMING_CPU_PROFILE_THRESHOLD = 32 * 1024 * 1024;
 
 /**
- * Whether to parse incrementally. Heap snapshots always are; CPU profiles when
- * they're known to be large; heap profiles (small in practice) never.
+ * Whether to parse incrementally. Heap snapshots and traces always are; CPU
+ * profiles when they're known to be large; heap profiles (small in practice)
+ * never.
  */
 export const shouldStreamParse = (
   kind: DocumentKind,
   size: number | undefined,
   threshold = STREAMING_CPU_PROFILE_THRESHOLD,
-) => kind === 'heapsnapshot' || (kind === 'cpuprofile' && size !== undefined && size > threshold);
+) =>
+  kind === 'heapsnapshot' ||
+  kind === 'trace' ||
+  (kind === 'cpuprofile' && size !== undefined && size > threshold);
 
 type LoadedModel =
   | { kind: 'cpuprofile' | 'heapprofile'; model: ICallTreeModelWasm }
-  | { kind: 'heapsnapshot'; model: IHeapSnapshotWasm };
+  | { kind: 'heapsnapshot'; model: IHeapSnapshotWasm }
+  | { kind: 'trace'; model: ITraceModelWasm; callTrees: TraceCallTrees };
+
+export const NOT_A_TRACE_MESSAGE =
+  'This file is not a performance trace. Expected JSON in the Trace Event Format: an array ' +
+  'of events, or an object with "traceEvents" (as saved by the DevTools Performance panel, ' +
+  'chrome://tracing, or Node.js --trace-events).';
+
+const textEncoder = new TextEncoder();
+const traceMarkers = ['"ph"', '"traceEvents"'].map(s => textEncoder.encode(s));
+
+const indexOfBytes = (haystack: Uint8Array, needle: Uint8Array) => {
+  const first = needle[0];
+  const last = haystack.length - needle.length;
+  outer: for (
+    let i = haystack.indexOf(first);
+    i !== -1 && i <= last;
+    i = haystack.indexOf(first, i + 1)
+  ) {
+    for (let k = 1; k < needle.length; k++) {
+      if (haystack[i + k] !== needle[k]) {
+        continue outer;
+      }
+    }
+    return i;
+  }
+  return -1;
+};
+
+/**
+ * Cheap evidence that a chunk is part of a trace: gzip data (which only the
+ * parser can look into) or a Trace Event Format key. Used to replace parser
+ * errors on unrelated JSON files with a clear "not a trace" message.
+ */
+export const looksLikeTrace = (chunk: Uint8Array, isFirst: boolean) =>
+  (isFirst && chunk[0] === 0x1f && chunk[1] === 0x8b) ||
+  traceMarkers.some(m => indexOfBytes(chunk, m) !== -1);
 
 /** Slice size used when feeding already-buffered bytes to the snapshot parser. */
 const FEED_CHUNK = 4 * 1024 * 1024;
@@ -138,7 +197,10 @@ export class ModelWorker {
   private lastProgressAt = 0;
   private crashed?: string;
   private whenOpened: (() => void)[] = [];
+  /** Filters of `callTree.*` and `heap.*` requests. */
   private readonly filters = new ClientFilters();
+  /** Filters of `trace.*` requests (box flags in getTrack). */
+  private readonly traceFilters = new ClientFilters();
 
   constructor(private readonly env: IModelWorkerEnv) {}
 
@@ -176,6 +238,11 @@ export class ModelWorker {
         return;
       case 'releaseClient':
         this.filters.release(String(message.clientId));
+        this.traceFilters.release(String(message.clientId));
+        this.model?.then(
+          m => m.kind === 'trace' && m.callTrees.release(String(message.clientId)),
+          () => undefined,
+        );
         return;
     }
   }
@@ -183,6 +250,9 @@ export class ModelWorker {
   /** Frees the model. */
   public async dispose() {
     const model = await this.model?.catch(() => undefined);
+    if (model?.kind === 'trace') {
+      model.callTrees.dispose();
+    }
     model?.model.free();
   }
 
@@ -247,6 +317,10 @@ export class ModelWorker {
     this.memory = wasm.memory;
     const source = await this.source(msg);
 
+    if (msg.kind === 'trace') {
+      return this.openTrace(wasm, source);
+    }
+
     if (shouldStreamParse(msg.kind, source.size, this.env.streamThreshold)) {
       if (msg.kind !== 'heapsnapshot') {
         console.info(
@@ -284,6 +358,47 @@ export class ModelWorker {
     return { kind: msg.kind, model };
   }
 
+  private async openTrace(wasm: IInitializedWasm, source: IDocumentSource): Promise<LoadedModel> {
+    const parser = new wasm.api.TraceParser();
+    let evidence = false;
+    let first = true;
+    let model: ITraceModelWasm;
+    try {
+      for await (const chunk of this.withProgress(source, 'parsing')) {
+        if (!evidence) {
+          evidence = looksLikeTrace(chunk, first);
+        }
+        first = false;
+        parser.write(chunk);
+      }
+      if (!evidence) {
+        // every event has a "ph"; JSON without any isn't a trace, whatever the parser says
+        throw new Error(NOT_A_TRACE_MESSAGE);
+      }
+      this.progress({ type: 'modelProgress', phase: 'indexing', progress: -1 });
+    } catch (e) {
+      parser.free();
+      throw evidence ? e : new Error(NOT_A_TRACE_MESSAGE);
+    }
+
+    try {
+      model = parser.finish();
+    } catch (e) {
+      throw evidence ? e : new Error(NOT_A_TRACE_MESSAGE);
+    }
+
+    if (!evidence && model.getInfo().eventCount === 0) {
+      model.free();
+      throw new Error(NOT_A_TRACE_MESSAGE);
+    }
+
+    return {
+      kind: 'trace',
+      model,
+      callTrees: new TraceCallTrees(model, this.env.traceCallTreeCacheSize),
+    };
+  }
+
   private async readAll(source: IDocumentSource) {
     const parts: Uint8Array[] = [];
     let length = 0;
@@ -304,6 +419,13 @@ export class ModelWorker {
     }
     return bytes;
   }
+  private respond(req: ModelRequest, ok: unknown) {
+    this.env.post(
+      { type: 'modelResponse', id: req.id, result: { ok } } as ModelResponse,
+      collectTransferables(ok, this.memory),
+    );
+  }
+
   private async request(req: ModelRequest) {
     try {
       if (!this.model) {
@@ -319,34 +441,47 @@ export class ModelWorker {
       const dot = method.indexOf('.');
       const ns = method.slice(0, dot);
       const name = method.slice(dot + 1);
+      const args: unknown[] = Array.isArray(req.args) ? req.args : [];
+      const clientId = typeof req.clientId === 'string' ? req.clientId : '';
       let target: object | undefined;
-      if (ns === 'callTree' && loaded.kind !== 'heapsnapshot' && hasOwn(callTreeMethods, name)) {
-        target = loaded.model;
+      let filters = this.filters;
+      let filterDependent = !filterIndependentMethods.has(name);
+      if (ns === 'callTree' && hasOwn(callTreeMethods, name)) {
+        if (loaded.kind === 'trace') {
+          // the call tree this client selected with trace.selectCallTree
+          target = loaded.callTrees.forClient(clientId);
+        } else if (loaded.kind !== 'heapsnapshot') {
+          target = loaded.model;
+        }
       } else if (ns === 'heap' && loaded.kind === 'heapsnapshot' && hasOwn(heapMethods, name)) {
         target = loaded.model;
+      } else if (ns === 'trace' && loaded.kind === 'trace' && hasOwn(traceMethods, name)) {
+        if (name === 'selectCallTree') {
+          const handle = loaded.callTrees.select(clientId, args[0], args[1], args[2]);
+          this.respond(req, handle.getInfo());
+          return;
+        }
+        target = loaded.model;
+        filters = this.traceFilters;
+        filterDependent = traceFilterDependentMethods.has(name);
       }
 
       if (!target) {
         throw new Error(`Method ${method} is not available for ${loaded.kind} documents`);
       }
 
-      const args: unknown[] = Array.isArray(req.args) ? req.args : [];
-      const clientId = typeof req.clientId === 'string' ? req.clientId : '';
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const model = target as any;
       let ok: unknown;
       if (name === 'setFilter') {
-        ok = this.filters.setFilter(model, clientId, (args[0] ?? null) as QueryExpr | null);
+        ok = filters.setFilter(model, clientId, (args[0] ?? null) as QueryExpr | null);
       } else {
-        if (!filterIndependentMethods.has(name)) {
-          this.filters.ensure(model, clientId);
+        if (filterDependent) {
+          filters.ensure(model, clientId);
         }
         ok = model[name](...args);
       }
-      this.env.post(
-        { type: 'modelResponse', id: req.id, result: { ok } } as ModelResponse,
-        collectTransferables(ok, this.memory),
-      );
+      this.respond(req, ok);
     } catch (e) {
       if (e instanceof WebAssembly.RuntimeError && !this.crashed) {
         // a Rust panic leaves the wasm instance in an undefined state, so
@@ -371,6 +506,9 @@ const filterIndependentMethods = new Set<string>([
   'getRetainerGraph',
 ]);
 
+/** Trace methods whose results depend on the client's `trace.setFilter`. */
+const traceFilterDependentMethods = new Set<string>(['getTrack']);
+
 interface IFilterable {
   setFilter(filter: QueryExpr | null): { matchCount: number };
 }
@@ -380,17 +518,19 @@ interface IFilterable {
  * the extension host) may share one model. This remembers each client's last
  * filter and re-applies it before filter-dependent requests when another
  * client's filter is active. Filters are compared by their serialized form,
- * so the common single-client case never re-filters.
+ * so the common single-client case never re-filters. The applied filter is
+ * tracked per model, since trace documents have one call tree model per
+ * selected thread and range.
  */
 export class ClientFilters {
   private readonly byClient = new Map<string, { expr: QueryExpr | null; key: string }>();
-  private appliedKey = 'null';
+  private readonly applied = new WeakMap<IFilterable, string>();
 
   /** Sets a client's filter, applying it to the model. */
   public setFilter(model: IFilterable, clientId: string, expr: QueryExpr | null) {
     const key = JSON.stringify(expr);
     const result = model.setFilter(expr);
-    this.appliedKey = key;
+    this.applied.set(model, key);
     if (expr === null) {
       this.byClient.delete(clientId);
     } else {
@@ -402,9 +542,9 @@ export class ClientFilters {
   /** Makes sure the client's filter (or none) is the one active in the model. */
   public ensure(model: IFilterable, clientId: string) {
     const wanted = this.byClient.get(clientId) ?? { expr: null, key: 'null' };
-    if (wanted.key !== this.appliedKey) {
+    if (wanted.key !== (this.applied.get(model) ?? 'null')) {
       model.setFilter(wanted.expr);
-      this.appliedKey = wanted.key;
+      this.applied.set(model, wanted.key);
     }
   }
 

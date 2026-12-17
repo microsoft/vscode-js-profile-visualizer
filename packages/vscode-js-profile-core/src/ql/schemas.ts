@@ -40,8 +40,9 @@ export const heapSnapshotSchema: QuerySchema = {
   detached: { type: PropertyType.Number, description: '1 if a detached DOM node' },
 };
 
+/** Schema of `setFilter` on the document's main model. For traces, that of their CPU call trees. */
 export const schemaForKind = (kind: DocumentKind): QuerySchema =>
-  kind === 'cpuprofile'
+  kind === 'cpuprofile' || kind === 'trace'
     ? cpuProfileSchema
     : kind === 'heapprofile'
     ? heapProfileSchema

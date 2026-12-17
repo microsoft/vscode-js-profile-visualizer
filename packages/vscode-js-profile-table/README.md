@@ -45,6 +45,14 @@ The snapshot view matches the **Summary** view of the DevTools Memory panel. It 
 - Select an object to show its **retainers** (the objects that keep it alive) in the lower panel. Expand them to follow the retaining path back to the GC roots.
 - Select the graph icon on an object to open its retainers as a graph (this needs the flame chart extension).
 
+## Performance traces
+
+The table can also show the JavaScript call tree of a performance trace: a recording from the Performance panel of Chrome DevTools (`Trace-*.json` or `Trace-*.json.gz`), chrome://tracing, Node.js `--trace-events`, or VS Code. Traces open in the timeline of the flame chart extension; select the table icon there, or use **Reopen Editor With… > Performance Trace Call Tree Table** on any `.json` or `.json.gz` file.
+
+- Pick a thread in the toolbar to see the call tree of its CPU samples. Only threads with JavaScript samples can be selected (record with the **JavaScript samples** setting of DevTools enabled, the default).
+- Everything else works like for CPU profiles: bottom-up and top-down views, callers and callees, filtering, and opening source files.
+- If the file isn't a trace, the table says so instead of guessing.
+
 ## Keyboard
 
 | Key | Action |

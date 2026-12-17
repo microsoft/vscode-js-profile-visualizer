@@ -3,7 +3,7 @@
  *--------------------------------------------------------*/
 
 import * as pkg from '@vscode/v8-profile-wasm';
-import type { CallTreeMethods, HeapSnapshotMethods } from './protocol';
+import type { CallTreeMethods, HeapSnapshotMethods, TraceMethods } from './protocol';
 
 /** File name of the wasm binary, copied next to the worker bundles. */
 export const WASM_FILE_NAME = 'v8_profile_wasm_bg.wasm';
@@ -37,6 +37,22 @@ export interface IV8ProfileWasm {
   CpuProfileParser: new () => IStreamingParserWasm<ICallTreeModelWasm>;
   HeapProfileParser: new () => IStreamingParserWasm<ICallTreeModelWasm>;
   HeapSnapshotParser: new () => IHeapSnapshotParserWasm;
+  /** Parses Trace Event Format JSON, optionally gzipped (the parser gunzips). */
+  TraceParser: new () => IStreamingParserWasm<ITraceModelWasm>;
+}
+
+/**
+ * The wasm trace model. Its methods are named like `TraceMethods`, except
+ * `selectCallTree`, which the worker implements per client on top of
+ * `callTree()`.
+ */
+export interface ITraceModelWasm extends Omit<TraceMethods, 'selectCallTree'> {
+  /**
+   * Builds the CPU call tree of a thread's samples, optionally restricted to
+   * [start, end). The returned handle is owned by JS and must be freed.
+   */
+  callTree(threadId: number, start?: number, end?: number): ICallTreeModelWasm;
+  free(): void;
 }
 
 export interface IStreamingParserWasm<T> {

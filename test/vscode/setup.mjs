@@ -64,6 +64,9 @@ export const FIXTURES = [
   'issue183-crash.heapsnapshot',
 ];
 
+/** Trace fixtures (optional: tests skip when missing), and the Trace-* name they're also copied to. */
+export const TRACE_FIXTURES = [['chrome-page.json.gz', 'Trace-20261217T102700.json.gz']];
+
 const lensSource = `// Sample file referenced by sample.cpuprofile
 function busy() {
   let x = 0;
@@ -144,6 +147,20 @@ export const prepareWorkspace = () => {
     snapshot.subarray(0, snapshot.length >> 1),
   );
   writeFileSync(join(workspaceDir, 'garbage.heapprofile'), 'not a profile \u0000\u0001');
+
+  // performance traces are copied as-is (gzipped; the trace parser gunzips),
+  // also under a DevTools-style name that opens in the timeline by default
+  for (const [name, copy] of TRACE_FIXTURES) {
+    if (existsSync(join(fixturesDir, name))) {
+      cpSync(join(fixturesDir, name), join(workspaceDir, name));
+      cpSync(join(fixturesDir, name), join(workspaceDir, copy));
+    }
+  }
+  // JSON that isn't a trace, for the "Open as Performance Trace" error state
+  writeFileSync(
+    join(workspaceDir, 'not-a-trace.json'),
+    JSON.stringify({ name: 'not-a-trace', version: '1.0.0', scripts: {} }, null, 2),
+  );
 
   writeFileSync(
     join(workspaceDir, '.vscode', 'settings.json'),

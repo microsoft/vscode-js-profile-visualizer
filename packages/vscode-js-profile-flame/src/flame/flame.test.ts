@@ -156,9 +156,9 @@ describe('FlameData', () => {
       resolve: () => void;
     }[] = [];
     let changes = 0;
-    const data = new FlameData(
+    const data = new FlameData<FlameMode, IFlameBoxes>(
       query =>
-        new Promise(resolve =>
+        new Promise<IFlameBoxes>(resolve =>
           calls.push({ query, resolve: () => resolve(makeBoxes([[0, 1000, 0]], 1000)) }),
         ),
       () => changes++,

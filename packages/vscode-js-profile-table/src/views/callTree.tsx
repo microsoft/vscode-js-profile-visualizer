@@ -2,7 +2,7 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import { Fragment, FunctionComponent, h, render, VNode } from 'preact';
+import { ComponentChild, Fragment, FunctionComponent, h, render, VNode } from 'preact';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import { formatCount, formatValue } from 'vscode-js-profile-core/src/client/format';
 import type { IVscodeHost, ViewMount } from 'vscode-js-profile-core/src/client/host';
@@ -98,12 +98,27 @@ const createSource = (
     : undefined,
 });
 
-const CallTreeApp: FunctionComponent<{
+export interface ICallTreeAppProps {
   client: IModelClient;
   host: IVscodeHost;
   config: IWebviewConfig;
-}> = ({ client, host, config }) => {
-  const kind = config.kind as 'cpuprofile' | 'heapprofile';
+  /** Kind of the values in the tree. Defaults to the document kind; traces have CPU call trees. */
+  valueKind?: 'cpuprofile' | 'heapprofile';
+  /** Extra toolbar content, e.g. the trace thread picker. */
+  toolbarExtra?: ComponentChild;
+  /** View type the flame button reopens the document with. */
+  flameViewType?: string;
+}
+
+export const CallTreeApp: FunctionComponent<ICallTreeAppProps> = ({
+  client,
+  host,
+  config,
+  valueKind,
+  toolbarExtra,
+  flameViewType = `jsProfileVisualizer.${config.kind}.flame`,
+}) => {
+  const kind = valueKind ?? (config.kind as 'cpuprofile' | 'heapprofile');
   const schema = useMemo(() => schemaForKind(kind), [kind]);
   const store = useMemo(() => persisted<IPersistedCallTree>(host, 'callTree'), [host]);
   const initial = useMemo(() => {
@@ -315,7 +330,6 @@ const CallTreeApp: FunctionComponent<{
     );
   };
 
-  const flameViewType = `jsProfileVisualizer.${kind}.flame`;
   const statusText = () => {
     if (error) {
       return error;
@@ -407,6 +421,7 @@ const CallTreeApp: FunctionComponent<{
             },
           ]}
         />
+        {toolbarExtra}
         <span className={styles.spacer} />
         <IconButton
           icon="flame"

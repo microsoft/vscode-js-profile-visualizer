@@ -40,6 +40,16 @@ export function activate(context: vscode.ExtensionContext) {
       bundle: 'heapsnapshot-client',
       extensionUri,
     }),
+    // the call tree of a performance trace's thread, opened from the timeline
+    ProfileEditorProvider.register(
+      {
+        kind: 'trace',
+        viewType: 'jsProfileVisualizer.trace.table',
+        bundle: 'trace-client',
+        extensionUri,
+      },
+      { retainContextWhenHidden: true },
+    ),
     vscode.workspace.registerTextDocumentContentProvider(
       'js-viz-download',
       new DownloadFileProvider(),

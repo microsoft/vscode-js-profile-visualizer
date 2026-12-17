@@ -72,13 +72,20 @@ const safeJoin = (dir, name) => {
 // Larger committed fixtures are stored gzipped and served decompressed under their plain name.
 const gunzipFixture = name => gunzipSync(readFileSync(join(fixturesDir, name + '.gz')));
 
+/**
+ * Performance traces (.json/.json.gz), listed and served as-is: the trace
+ * parser gunzips by itself, like when opening a Trace-*.json.gz in VS Code.
+ * DevTools reference outputs (*.devtools.json) aren't traces.
+ */
+const isTraceFixture = name => /\.json(\.gz)?$/i.test(name) && !/\.devtools\.json/i.test(name);
+
 const listFixtures = () => {
   if (!existsSync(fixturesDir)) {
     return [];
   }
   const files = readdirSync(fixturesDir);
   const plain = files
-    .filter(f => profileExtensions.has(extname(f)))
+    .filter(f => profileExtensions.has(extname(f)) || isTraceFixture(f))
     .map(name => ({ name, size: statSync(join(fixturesDir, name)).size }));
   const gzipped = files
     .filter(f => f.endsWith('.gz') && profileExtensions.has(extname(f.slice(0, -3))))

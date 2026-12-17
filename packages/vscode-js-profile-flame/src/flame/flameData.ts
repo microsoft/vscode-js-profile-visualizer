@@ -2,15 +2,16 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import type {
-  FlameMode,
-  IFlameBoxes,
-  IFlameQuery,
-} from 'vscode-js-profile-core/src/model/protocol';
-import { createLayer, IBoxLayer } from './boxes';
+import type { FlameMode, IFlameBoxes } from 'vscode-js-profile-core/src/model/protocol';
+import { createLayer, IBoxLayer, ILayerBoxes } from './boxes';
 import { ILodQuery, IRange, isAdequate, queryFor } from './viewport';
 
-export type FetchFlame = (query: IFlameQuery) => Promise<IFlameBoxes>;
+/** A query for the boxes of `mode` (a flame mode, or a trace thread). */
+export type DataQuery<K> = ILodQuery & { mode: K };
+
+export type FetchFlame<K = FlameMode, B extends ILayerBoxes = IFlameBoxes> = (
+  query: DataQuery<K>,
+) => Promise<B>;
 
 export interface IFlameDataStats {
   requests: number;
@@ -19,7 +20,7 @@ export interface IFlameDataStats {
   /** Boxes in the latest response. */
   lastBoxCount: number;
   /** Recent queries, for debugging. */
-  queries: IFlameQuery[];
+  queries: DataQuery<unknown>[];
 }
 
 const CACHE_SIZE = 8;
@@ -32,18 +33,18 @@ const MAX_WAIT_MS = 90;
  * Requests are debounced and coalesced (at most one in flight); responses
  * that are no longer useful are dropped.
  */
-export class FlameData {
+export class FlameData<K = FlameMode, B extends ILayerBoxes = IFlameBoxes> {
   private generation = 0;
-  private readonly overview = new Map<FlameMode, IBoxLayer>();
-  private readonly totals = new Map<FlameMode, number>();
-  private cache: IBoxLayer[] = [];
-  private detail?: IBoxLayer;
-  private wanted?: { mode: FlameMode; view: IRange; devicePx: number };
+  private readonly overview = new Map<K, IBoxLayer<K, B>>();
+  private readonly totals = new Map<K, number>();
+  private cache: IBoxLayer<K, B>[] = [];
+  private detail?: IBoxLayer<K, B>;
+  private wanted?: { mode: K; view: IRange; devicePx: number };
   private inFlight = false;
   private timer?: ReturnType<typeof setTimeout>;
   private firstWanted = 0;
   private disposed = false;
-  private readonly pendingOverview = new Map<string, Promise<IBoxLayer | undefined>>();
+  private readonly pendingOverview = new Map<string, Promise<IBoxLayer<K, B> | undefined>>();
 
   public readonly stats: IFlameDataStats = {
     requests: 0,
@@ -53,22 +54,24 @@ export class FlameData {
   };
 
   constructor(
-    private readonly fetch: FetchFlame,
+    private readonly fetch: FetchFlame<K, B>,
     /** Called when the set of layers changes, so the chart re-renders. */
     private readonly onDidChange: () => void,
     private readonly onError: (e: unknown) => void,
     /** Initial x extent, used until the first response tells the real one. */
     private readonly initialTotal: number,
+    /** The x extent of a response; flame boxes report it, trace tracks span the trace. */
+    private readonly totalOf: (boxes: B) => number = b => (b as unknown as IFlameBoxes).total,
   ) {}
 
   /** Total x extent in the mode, once known. */
-  public total(mode: FlameMode) {
+  public total(mode: K) {
     return this.totals.get(mode);
   }
 
   /** Layers to draw for the mode, back to front. */
-  public layers(mode: FlameMode): IBoxLayer[] {
-    const out: IBoxLayer[] = [];
+  public layers(mode: K): IBoxLayer<K, B>[] {
+    const out: IBoxLayer<K, B>[] = [];
     const overview = this.overview.get(mode);
     if (overview) {
       out.push(overview);
@@ -80,8 +83,8 @@ export class FlameData {
   }
 
   /** Every layer currently held, so the renderer can free the others. */
-  public allLayers(): Set<IBoxLayer> {
-    const s = new Set<IBoxLayer>(this.cache);
+  public allLayers(): Set<IBoxLayer<K, B>> {
+    const s = new Set<IBoxLayer<K, B>>(this.cache);
     this.overview.forEach(l => s.add(l));
     if (this.detail) {
       s.add(this.detail);
@@ -102,7 +105,7 @@ export class FlameData {
   }
 
   /** Loads the full-range overview for the mode, if not already loaded. */
-  public loadOverview(mode: FlameMode, devicePx: number): Promise<IBoxLayer | undefined> {
+  public loadOverview(mode: K, devicePx: number): Promise<IBoxLayer<K, B> | undefined> {
     if (this.overview.has(mode)) {
       return Promise.resolve(this.overview.get(mode));
     }
@@ -115,7 +118,7 @@ export class FlameData {
     return pending;
   }
 
-  private async fetchOverview(mode: FlameMode, devicePx: number) {
+  private async fetchOverview(mode: K, devicePx: number) {
     const generation = this.generation;
     const total = this.totals.get(mode) ?? this.initialTotal;
     const query: ILodQuery = { start: 0, end: total, minWidth: total / Math.max(1, devicePx) };
@@ -123,15 +126,19 @@ export class FlameData {
     if (generation !== this.generation || this.disposed) {
       return undefined;
     }
-    this.totals.set(mode, boxes.total);
-    const layer = createLayer(mode, { ...query, end: Math.max(query.end, boxes.total) }, boxes);
+    this.totals.set(mode, this.totalOf(boxes));
+    const layer = createLayer(
+      mode,
+      { ...query, end: Math.max(query.end, this.totalOf(boxes)) },
+      boxes,
+    );
     this.overview.set(mode, layer);
     this.onDidChange();
     return layer;
   }
 
   /** Asks for boxes adequate to render `view`. */
-  public request(mode: FlameMode, view: IRange, devicePx: number) {
+  public request(mode: K, view: IRange, devicePx: number) {
     if (this.disposed) {
       return;
     }
@@ -177,7 +184,7 @@ export class FlameData {
     this.schedule();
   }
 
-  private setDetail(layer: IBoxLayer) {
+  private setDetail(layer: IBoxLayer<K, B>) {
     if (this.detail !== layer) {
       this.detail = layer;
       this.onDidChange();
@@ -209,7 +216,7 @@ export class FlameData {
     const generation = this.generation;
     const query = queryFor(wanted.view, wanted.devicePx, total);
     this.inFlight = true;
-    let boxes: IFlameBoxes;
+    let boxes: B;
     try {
       boxes = await this.timedFetch({ mode: wanted.mode, ...query });
     } catch (e) {
@@ -255,7 +262,7 @@ export class FlameData {
     }
   }
 
-  private async timedFetch(query: IFlameQuery) {
+  private async timedFetch(query: DataQuery<K>) {
     const started = performance.now();
     this.stats.requests++;
     this.stats.queries.push(query);

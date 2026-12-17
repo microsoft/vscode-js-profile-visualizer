@@ -11,12 +11,15 @@ import type { DocumentKind } from 'vscode-js-profile-core/src/model/protocol';
 import * as flameCpu from 'vscode-js-profile-flame/src/views/cpu';
 import * as flameHeap from 'vscode-js-profile-flame/src/views/heap';
 import * as flameHeapSnapshot from 'vscode-js-profile-flame/src/views/heapsnapshot';
+import * as flameTrace from 'vscode-js-profile-flame/src/views/trace';
 import * as tableCpu from 'vscode-js-profile-table/src/views/cpu';
 import * as tableHeap from 'vscode-js-profile-table/src/views/heap';
 import * as tableHeapSnapshot from 'vscode-js-profile-table/src/views/heapsnapshot';
+import * as tableTrace from 'vscode-js-profile-table/src/views/trace';
 import styles from './playground.css';
 import { createStubHost } from './stubHost';
 import { applyTheme, ThemeName } from './themes';
+import { createMockTraceClient } from './mockTrace';
 import { IPlaygroundModel, openInWorker } from './workerClient';
 
 type ViewName = 'table' | 'flame';
@@ -26,20 +29,29 @@ const views: { [V in ViewName]: { [K in DocumentKind]: ViewMount } } = {
     cpuprofile: tableCpu.mount,
     heapprofile: tableHeap.mount,
     heapsnapshot: tableHeapSnapshot.mount,
+    trace: tableTrace.mount,
   },
   flame: {
     cpuprofile: flameCpu.mount,
     heapprofile: flameHeap.mount,
     heapsnapshot: flameHeapSnapshot.mount,
+    trace: flameTrace.mount,
   },
 };
 
-const kinds: DocumentKind[] = ['cpuprofile', 'heapprofile', 'heapsnapshot'];
-const kindFromName = (name: string) => kinds.find(k => name.toLowerCase().endsWith(`.${k}`));
+const kinds: DocumentKind[] = ['cpuprofile', 'heapprofile', 'heapsnapshot', 'trace'];
+/** Kind from the file name; JSON files (and Node's node_trace.*.log) are traces. */
+const kindFromName = (name: string) => {
+  const lower = name.toLowerCase();
+  return /\.json(\.gz)?$|^node_trace\..*\.log$/.test(lower)
+    ? 'trace'
+    : kinds.find(k => lower.endsWith(`.${k}`));
+};
 
 const params = new URLSearchParams(location.search);
 const state = {
-  view: (params.get('view') === 'flame' ? 'flame' : 'table') as ViewName,
+  // `view=trace` is an alias for the timeline (the flame extension's view of traces)
+  view: (['flame', 'trace'].includes(params.get('view') ?? '') ? 'flame' : 'table') as ViewName,
   theme: (params.get('theme') === 'light' ? 'light' : 'dark') as ThemeName,
   name: undefined as string | undefined,
   fixture: undefined as string | undefined,
@@ -88,7 +100,7 @@ const kindSelect = h(
 );
 const fileInput = h('input', {
   type: 'file',
-  accept: '.cpuprofile,.heapprofile,.heapsnapshot,.json',
+  accept: '.cpuprofile,.heapprofile,.heapsnapshot,.json,.gz,.log',
 });
 const fixtureSelect = h(
   'select',
@@ -154,13 +166,19 @@ const updateUrl = () => {
   if (state.theme !== 'dark') {
     p.set('theme', state.theme);
   }
+  for (const key of ['mock', 'scale', 'renderer']) {
+    const value = params.get(key);
+    if (value) {
+      p.set(key, value);
+    }
+  }
   history.replaceState(null, '', `?${p}`);
 };
 
 const host: IVscodeHost = createStubHost(log, {
   reopenWith: ({ viewType }) => {
-    const view = viewType.split('.').pop();
-    if (view === 'table' || view === 'flame') {
+    const view = /\.(table|flame)(\.any)?$/.exec(viewType)?.[1] as ViewName | undefined;
+    if (view) {
       setView(view, {});
     }
   },
@@ -241,6 +259,22 @@ const loadFixture = async (name: string) => {
   load(name, res.body, Number(res.headers.get('content-length')) || undefined);
 };
 
+/** `?mock=trace[&scale=N]`: a synthetic trace, without the wasm model. */
+const loadMockTrace = (scale: number) => {
+  state.model?.dispose();
+  state.name = 'mock-trace.json';
+  state.kind = 'trace';
+  state.consts = {};
+  kindSelect.value = 'trace';
+  title.textContent = `mock trace (scale ${scale})`;
+  state.model = {
+    client: createMockTraceClient(scale),
+    dispose: () => undefined,
+  } as unknown as IPlaygroundModel;
+  log('mock trace model');
+  mountView();
+};
+
 const loadFile = (file: File) => {
   state.fixture = undefined;
   fixtureSelect.value = '';
@@ -292,7 +326,9 @@ fetch('/fixtures/')
       );
     }
     const fixture = params.get('fixture');
-    if (fixture) {
+    if (params.get('mock') === 'trace') {
+      loadMockTrace(Number(params.get('scale')) || 1);
+    } else if (fixture) {
       loadFixture(fixture);
     }
   })

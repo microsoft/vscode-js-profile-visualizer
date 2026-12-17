@@ -63,6 +63,24 @@ Selecting a box opens a details panel with the function's self and total time (o
 
 Type in the filter box to highlight the matching functions, and the number of matches is shown next to the box. The filter uses the same query language as the table: plain text matches function names, URLs and paths, and `@column<operator>value` filters on a column. For example, `@selfTime>1000` matches functions with more than 1 ms of self time, and `@path~=/node_modules/` matches dependencies. Select the **?** button in the filter box for the full list of columns. The [table extension's documentation](https://marketplace.visualstudio.com/items?itemName=ms-vscode.vscode-js-profile-table) describes the syntax.
 
+## Performance traces
+
+Performance traces open in a timeline: recordings from the Performance panel of Chrome DevTools (**Save profile…**), chrome://tracing, Node.js `--trace-events`, and VS Code traces, in the Trace Event Format.
+
+- Files named `Trace-*.json`, `Trace-*.json.gz`, `*.trace.json` or `*.trace.json.gz` (as DevTools saves them) open in the timeline by default. Gzipped traces are read directly.
+- To open any other `.json`, `.json.gz` or `node_trace.*.log` file as a trace, right-click it in the Explorer (or the editor tab) and select **Open as Performance Trace**, or use **Reopen Editor With… > Performance Trace Timeline (any JSON file)**. Files that aren't traces show an error, and plain JSON files still open in the text editor by default.
+- Select the table icon to see the call tree of a thread's JavaScript samples in the table (this needs the table extension). Both views share the parsed trace.
+
+The timeline is laid out like the DevTools Performance panel:
+
+- The **overview** at the top shows the activity of the selected thread by category, with page markers and long tasks. Drag across it to zoom to a range, and double-click it to show the whole trace again.
+- The **Timings** track shows navigation and page load markers (FP, FCP, LCP, DCL, Load) as flags, `performance.mark()` calls as ticks, and `performance.measure()` calls as bars. The **Interactions** track shows each user interaction with its input delay, processing time and presentation delay; interactions slower than 200 ms are highlighted.
+- Each **thread** has a track of its tasks and events, colored by category (Scripting, Rendering, Painting, Loading, GPU, System), with the JavaScript functions from the CPU samples nested inside them. Function boxes are orange for your code, teal for `node_modules`, and grey-blue for native code. Long tasks show a red triangle and red hatching past 50 ms, and other warnings, such as forced reflows, show a red triangle. The main thread is expanded; select a track's header to expand or collapse it, and use the threads button in the toolbar to hide tracks.
+- Zoom with the mouse wheel or a pinch, or with **W** and **S**; pan by dragging or with **A** and **D**. **Shift**+drag measures a span, **0** shows the whole trace, and **Escape** clears the selection.
+- Hover an event to see its duration and self time. Select it to see its details below: category, start, duration, self time, arguments, warnings, and its stack. For a JavaScript function, its source link opens the file (or **Ctrl**/**Cmd**+click the box). Double-click an event to zoom to it.
+- The panel at the bottom covers the selected event, or the visible range when nothing is selected, on the selected thread: **Summary** breaks the time down by category and lists the events with the most self time, and **Bottom-Up** and **Call Tree** show the JavaScript functions sampled in that range.
+- The filter dims the events and functions whose names don't match.
+
 ## Heap snapshot retainers
 
 Open a `.heapsnapshot` file (it opens in the table), then select the graph icon beside an object to see what keeps it alive. The object is at the top, and the objects that retain it are drawn below it, back toward the GC roots.
