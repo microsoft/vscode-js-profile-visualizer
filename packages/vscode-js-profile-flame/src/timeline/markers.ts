@@ -8,6 +8,7 @@ import { ITraceMarker, TraceMarkerKind } from 'vscode-js-profile-core/src/model/
 export const FLAG_ROW_HEIGHT = 18;
 export const MEASURE_ROW_HEIGHT = 16;
 export const INTERACTION_ROW_HEIGHT = 18;
+export const LAYOUT_SHIFT_ROW_HEIGHT = 22;
 /** Interactions slower than this (µs) are highlighted, like DevTools' INP threshold. */
 export const LONG_INTERACTION = 200_000;
 
@@ -71,7 +72,16 @@ export const markerTitles: { [k: number]: string } = {
   [TraceMarkerKind.Interaction]: 'Interaction',
   [TraceMarkerKind.LongTask]: 'Long task',
   [TraceMarkerKind.Other]: 'Marker',
+  [TraceMarkerKind.LayoutShift]: 'Layout shift',
 };
+
+/** Radius (CSS px) of a layout shift's diamond: bigger shifts are bigger, like DevTools. */
+export const layoutShiftRadius = (score = 0) =>
+  Math.max(3, Math.min(9, 3 + Math.sqrt(Math.max(0, score)) * 18));
+
+/** Layout shifts sorted by time, for the "Layout shifts" lane. */
+export const layoutShifts = (markers: readonly ITraceMarker[]) =>
+  markers.filter(m => m.kind === TraceMarkerKind.LayoutShift).sort((a, b) => a.ts - b.ts);
 
 export interface ITimingsLayout {
   /** Labelled page markers (navigation, FCP, ...). */

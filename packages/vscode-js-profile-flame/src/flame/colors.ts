@@ -217,6 +217,7 @@ export const computeBoxColors = (
   classes: Uint8Array,
   matches: ArrayLike<number> | undefined,
   out = new Uint8Array(locationIds.length * 4),
+  aggregate?: ArrayLike<number>,
 ) => {
   const cache = new Map<number, number>();
   const [br, bg, bb] = theme.background;
@@ -232,10 +233,12 @@ export const computeBoxColors = (
     let r = (packed >>> 16) & 0xff;
     let g = (packed >>> 8) & 0xff;
     let b = packed & 0xff;
-    if (matches && !matches[i]) {
-      r = r + (br - r) * dimAmount;
-      g = g + (bg - g) * dimAmount;
-      b = b + (bb - b) * dimAmount;
+    // non-matches are dimmed; merged runs of tiny frames are a lighter shade
+    const fade = matches && !matches[i] ? dimAmount : aggregate?.[i] ? 0.35 : 0;
+    if (fade) {
+      r = r + (br - r) * fade;
+      g = g + (bg - g) * fade;
+      b = b + (bb - b) * fade;
     }
     const o = i * 4;
     out[o] = r;

@@ -9,6 +9,7 @@
 
 import type {
   ICallTreeInfo,
+  ILocationTable,
   IModelClient,
   IModelLoadProgress,
   ITraceActivity,
@@ -52,11 +53,15 @@ const Marker = {
   UserMeasure: 7,
   Interaction: 9,
   LongTask: 10,
+  LayoutShift: 12,
 } as const;
 const NO_LOCATION = 0xffffffff;
 const FLAG_LONG = 1;
 const FLAG_WARNING = 2;
 const FLAG_MATCH = 4;
+const FLAG_AGGREGATE = 8;
+/** Ids of aggregate boxes, which have no details. */
+const AGGREGATE_ID = 0x80000000;
 
 interface IBox {
   id: number;
@@ -118,6 +123,14 @@ const functions: [string, string, number, number][] = [
   ['crunch', 'https://example.com/worker.js', 20, 1],
   ['hashBlock', 'https://example.com/worker.js', 70, 1],
 ];
+const locationTable = (): ILocationTable => ({
+  functionName: functions.map(f => f[0]),
+  url: functions.map(f => f[1]),
+  lineNumber: Int32Array.from(functions.map(f => f[2])),
+  columnNumber: Int32Array.from(functions.map(f => (f[2] >= 0 ? 0 : -1))),
+  category: Uint8Array.from(functions.map(f => f[3])),
+  src: functions.map(f => (f[1] ? { path: f[1], lineNumber: f[2] + 1, columnNumber: 1 } : null)),
+});
 const fnIndex = new Map(functions.map(([name], i) => [name, i]));
 
 /** Call stacks (top-down) used for scripting work. */
@@ -449,6 +462,14 @@ export class MockTraceModel {
     add({ kind: Marker.Load, name: 'L', ts: 1_800_000, threadId: 0 });
     add({ kind: Marker.UserMark, name: 'app-start', ts: 70_000, threadId: 0 });
     add({ kind: Marker.UserMark, name: 'data-ready', ts: 2_100_000, threadId: 0 });
+    for (const [ts, score] of [
+      [700_000, 0.08],
+      [720_000, 0.02],
+      [1_450_000, 0.15],
+      [3_420_000, 0.004],
+    ]) {
+      add({ kind: Marker.LayoutShift, name: 'Layout shift', ts, score, threadId: 0 });
+    }
     add({ kind: Marker.UserMeasure, name: 'boot', ts: 70_000, dur: 1_300_000, threadId: 0 });
     add({ kind: Marker.UserMeasure, name: 'fetch', ts: 900_000, dur: 1_200_000, threadId: 0 });
     add({
@@ -519,9 +540,40 @@ export class MockTraceModel {
 
   public getTrack(q: ITrackQuery): ITrackBoxes {
     const thread = this.threads[q.threadId];
-    const picked = thread
-      ? thread.sorted.filter(b => b.x2 > q.start && b.x1 < q.end && b.x2 - b.x1 >= q.minWidth)
-      : [];
+    // boxes narrower than minWidth are merged into aggregates per row, like the wasm model
+    const picked: IBox[] = [];
+    let run: IBox | undefined;
+    let runCount = 0;
+    let aggregateId = AGGREGATE_ID;
+    const endRun = () => {
+      if (run) {
+        run.name = `(${runCount} events)`;
+        picked.push(run);
+        run = undefined;
+      }
+    };
+    for (const b of thread?.sorted ?? []) {
+      if (b.x2 <= q.start || b.x1 >= q.end) {
+        continue;
+      }
+      if (b.x2 - b.x1 >= q.minWidth) {
+        endRun();
+        picked.push(b);
+        continue;
+      }
+      if (run && (run.depth !== b.depth || b.x1 - run.x2 > q.minWidth)) {
+        endRun();
+      }
+      if (!run) {
+        run = { ...b, id: aggregateId++, flags: FLAG_AGGREGATE, children: [], parent: -1 };
+        runCount = 0;
+      }
+      run.x2 = Math.max(run.x2, b.x2);
+      run.flags |= b.flags & FLAG_LONG;
+      runCount++;
+    }
+    endRun();
+    picked.sort((a, b) => a.depth - b.depth || a.x1 - b.x1);
     const names: string[] = [];
     const nameIds = new Map<string, number>();
     const n = picked.length;
@@ -553,7 +605,7 @@ export class MockTraceModel {
       out.nameIndex[i] = ni;
       out.locationId[i] = b.locationId;
       out.boxId[i] = b.id;
-      out.flags[i] = b.flags | (this.matches(b) ? FLAG_MATCH : 0);
+      out.flags[i] = b.flags | (!(b.flags & FLAG_AGGREGATE) && this.matches(b) ? FLAG_MATCH : 0);
     });
     return out;
   }
@@ -684,6 +736,11 @@ export class MockTraceModel {
     return { matchCount: names.size };
   }
 
+  /** All threads share the mock's functions. */
+  public threadLocations() {
+    return locationTable();
+  }
+
   public selectCallTree(threadId: number, start = 0, end = Infinity): ICallTreeInfo {
     const thread = this.threads[threadId];
     const nodes = new Map<number, ITreeNode>();
@@ -772,16 +829,7 @@ export class MockTraceModel {
       hasTimeline: false,
       nodeCount: nodes.size,
       sampleCount: Math.round(total / 100),
-      locations: {
-        functionName: functions.map(f => f[0]),
-        url: functions.map(f => f[1]),
-        lineNumber: Int32Array.from(functions.map(f => f[2])),
-        columnNumber: Int32Array.from(functions.map(f => (f[2] >= 0 ? 0 : -1))),
-        category: Uint8Array.from(functions.map(f => f[3])),
-        src: functions.map(f =>
-          f[1] ? { path: f[1], lineNumber: f[2] + 1, columnNumber: 1 } : null,
-        ),
-      },
+      locations: locationTable(),
     };
     this.tree = { info, nodes, roots: [...roots.values()] };
     this.bottomUp = { nodes: buNodes, roots: [...buRoots.values()] };
@@ -835,6 +883,7 @@ export const createMockTraceClient = (scale = 1): IMockTraceClient => {
       get().getActivity(t, s, e, b),
     'trace.selectCallTree': (t: number, s?: number, e?: number) => get().selectCallTree(t, s, e),
     'trace.setFilter': (f: QueryExpr | null) => get().setFilter(f),
+    'trace.getThreadLocations': () => get().threadLocations(),
     'callTree.getChildren': (v: number, p: number, s: number, o: number, l: number) =>
       get().getChildren(v, p, s, o, l),
     'callTree.setFilter': () => ({ matchCount: 0 }),

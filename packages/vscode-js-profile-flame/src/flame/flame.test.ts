@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { FlameMode, IFlameBoxes, IFlameQuery } from 'vscode-js-profile-core/src/model/protocol';
 import { buildRowStarts, createLayer, hitTest, navigate, NavDirection, rowRange } from './boxes';
+import { computeBoxColors, IFlameTheme } from './colors';
 import { FlameData } from './flameData';
 import { formatPercent, formatTick, formatValue, getTicks, niceStep } from './ticks';
 import {
@@ -75,6 +76,18 @@ describe('viewport', () => {
     expect(isAdequate(q, { start: 45, end: 65 }, 1000, 100)).toBe(true);
     expect(isAdequate(q, { start: 25, end: 45 }, 1000, 100)).toBe(false); // not covered
     expect(isAdequate(q, { start: 50, end: 55 }, 1000, 100)).toBe(false); // too coarse
+  });
+});
+
+describe('colors', () => {
+  it('draws merged runs of tiny frames lighter, and dims non-matches more', () => {
+    const theme = { dark: false, background: [255, 255, 255] } as unknown as IFlameTheme;
+    const classes = new Uint8Array(1);
+    const plain = computeBoxColors(theme, [0, 0, 0], classes, undefined);
+    const colors = computeBoxColors(theme, [0, 0, 0], classes, [1, 1, 0], undefined, [0, 1, 0]);
+    expect([...colors.slice(0, 3)]).toEqual([...plain.slice(0, 3)]);
+    expect(colors[4]).toBeGreaterThan(plain[4]);
+    expect(colors[8]).toBeGreaterThan(colors[4]);
   });
 });
 

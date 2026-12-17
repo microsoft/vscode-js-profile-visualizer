@@ -48,6 +48,8 @@ const FLAG_LONG = 1;
 const FLAG_WARNING = 2;
 const FLAG_MATCH = 4;
 const MARKER_INTERACTION = 9;
+const MARKER_LAYOUT_SHIFT = 12;
+const FLAG_AGGREGATE = 8;
 
 // The timeline runs on the real Chrome trace fixture (when it and the wasm
 // trace model are available), and always on the synthetic mock model.
@@ -295,6 +297,48 @@ for (const source of sources) {
         .toBe(false);
     });
 
+    test('layout shifts show their score', async ({ page }) => {
+      await open(page, source.url);
+      const shift = (await debug<{ kind: number; rect: IRect }[]>(page, 'd.markers()')).find(
+        m => m.kind === MARKER_LAYOUT_SHIFT,
+      )!;
+      // chrome-page's shifts all follow input, which the model skips (they don't count toward CLS)
+      test.skip(!shift && !!source.fixture, 'the model reports no layout shifts for this fixture');
+      expect(shift).toBeDefined();
+      await page.mouse.click(
+        shift.rect.x + shift.rect.width / 2,
+        shift.rect.y + shift.rect.height / 2,
+      );
+      await expect(page.getByTestId('selection-details')).toContainText('Score');
+    });
+
+    test('tiny events are aggregated when zoomed out, and double-clicking one zooms in', async ({
+      page,
+    }) => {
+      await open(page, source.url);
+      const before = await view(page);
+      const aggregate = (await boxes(page, 1))
+        .filter(b => b.flags & FLAG_AGGREGATE)
+        .sort((a, b) => b.rect.width - a.rect.width)[0];
+      expect(aggregate, 'an aggregate box at full zoom').toBeDefined();
+      expect(aggregate.name).toMatch(/\(\d+ events?\)/);
+      // a click shows the model's summary of the aggregate, or zooms in if there's none
+      await page.mouse.click(aggregate.rect.x + aggregate.rect.width / 2, aggregate.rect.y + 8);
+      await expect
+        .poll(
+          async () =>
+            (await page.getByTestId('selection-details').isVisible()) ||
+            (await view(page)).end - (await view(page)).start < before.end - before.start,
+        )
+        .toBe(true);
+      await page.getByTestId('reset-zoom').click();
+      await expect.poll(async () => (await view(page)).end).toBe(before.end);
+      await page.mouse.dblclick(aggregate.rect.x + aggregate.rect.width / 2, aggregate.rect.y + 8);
+      await expect
+        .poll(async () => (await view(page)).end - (await view(page)).start)
+        .toBeLessThan((before.end - before.start) / 2);
+    });
+
     test('clicking an interaction shows its phases', async ({ page }) => {
       await open(page, source.url);
       const interaction = (await debug<{ kind: number; rect: IRect }[]>(page, 'd.markers()')).find(
@@ -334,6 +378,45 @@ test('timeline state survives switching views', async ({ page }) => {
   await expect(page.locator('[data-testid=timeline-chart][data-ready=true]')).toBeVisible();
   expect(await view(page)).toEqual(zoomed);
   await expect(page.getByTestId('tab-bottomUp')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('the vertical scroll position is restored', async ({ page }) => {
+  test.skip(!(await hasFixture(page, 'chrome-page.json.gz')), 'chrome-page.json.gz not available');
+  await open(page, '/?fixture=chrome-page.json.gz&view=trace');
+  // scroll to a track below the (tall) main thread: more than the layout
+  // has before the tracks' boxes load
+  const target = await page.evaluate(() => {
+    const d = window.__timelineDebug as unknown as ITimelineDebug & {
+      scrollToTrack(key: string): void;
+      scrollTop: number;
+    };
+    const key = d.tracks().filter(t => t.kind === 'thread')[3].key;
+    d.scrollToTrack(key);
+    return d.scrollTop;
+  });
+  expect(target).toBeGreaterThan(300);
+  await page.waitForTimeout(400); // saved on a debounce
+  const scroll = () =>
+    page.evaluate(() => {
+      const d = window.__timelineDebug as unknown as { scrollTop: number; scrollbarTop: number };
+      return { scrollTop: d.scrollTop, scrollbarTop: d.scrollbarTop };
+    });
+
+  for (let i = 0; i < 2; i++) {
+    await page.getByTestId('view-select').selectOption('table');
+    await page.getByTestId('view-select').selectOption('flame');
+    await expect(page.locator('[data-testid=timeline-chart][data-ready=true]')).toBeVisible();
+    await expect.poll(scroll).toEqual({ scrollTop: target, scrollbarTop: target });
+  }
+
+  // the first scrollbar interaction continues from there
+  await page
+    .locator('[data-testid=timeline-chart] > div')
+    .first()
+    .evaluate(el => {
+      el.scrollTop += 20;
+    });
+  await expect.poll(async () => (await scroll()).scrollTop).toBe(target + 20);
 });
 
 test('a JSON file that is not a trace shows an error in the timeline', async ({ page }) => {

@@ -17,6 +17,7 @@ interface IDebugBox {
   x2: number;
   depth: number;
   matches: boolean;
+  aggregate: boolean;
   rect: { x: number; y: number; width: number; height: number };
 }
 
@@ -45,7 +46,10 @@ const debug = <T>(page: Page, fn: (d: IFlameDebug) => T) =>
 
 const view = (page: Page) => debug(page, d => d.view);
 const selected = (page: Page) => debug(page, d => d.selected && { ...d.selected });
-const boxes = (page: Page, minWidth = 30) =>
+/** Function boxes on screen; merged runs of tiny frames are left out. */
+const boxes = async (page: Page, minWidth = 30) =>
+  (await allBoxes(page, minWidth)).filter(b => !b.aggregate);
+const allBoxes = (page: Page, minWidth: number) =>
   page.evaluate(w => window.__flameDebug.boxes(w), minWidth);
 
 const center = (b: IDebugBox) => ({
@@ -309,6 +313,22 @@ const findWideObject = (page: Page) =>
     }
     return undefined;
   });
+
+test('merged runs of tiny frames have no function label and zoom in on click', async ({ page }) => {
+  await open(page, 'tsc-large.cpuprofile');
+  const before = await view(page);
+  const merged = (await allBoxes(page, 1))
+    .filter(b => b.aggregate)
+    .sort((a, b) => b.rect.width - a.rect.width)[0];
+  expect(merged, 'a merged box at full zoom').toBeDefined();
+  await page.mouse.move(merged.rect.x + merged.rect.width / 2, merged.rect.y + 8);
+  await expect(page.getByTestId('flame-tooltip')).toContainText('Merged frames');
+  await page.mouse.click(merged.rect.x + merged.rect.width / 2, merged.rect.y + 8);
+  await expect
+    .poll(async () => (await view(page)).end - (await view(page)).start)
+    .toBeLessThan((before.end - before.start) / 2);
+  expect(await page.evaluate(() => window.__flameDebug.selected)).toBeUndefined();
+});
 
 test('retainers view renders, selects and expands', async ({ page }) => {
   const errors: string[] = [];

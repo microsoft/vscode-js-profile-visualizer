@@ -167,6 +167,7 @@ export class BottomPanel {
         content = await this.renderTree(range, this.tab === 'bottomUp');
       }
       if (token === this.token) {
+        this.body.classList.toggle(styles.panelBodyColumns, this.tab === 'summary');
         this.body.replaceChildren(...content);
         this.body.scrollTop = 0;
       }
@@ -188,7 +189,15 @@ export class BottomPanel {
       this.options.client.call('trace.getSummary', range.start, range.end, this.threadId),
       this.renderSelection(),
     ]);
-    return [...details, this.renderBreakdown(summary)];
+    // columns that each scroll, so nothing is cut off in a short panel
+    return [
+      h(
+        'div',
+        { className: styles.summary, 'data-testid': 'summary' },
+        ...details,
+        ...this.renderBreakdown(summary),
+      ),
+    ];
   }
 
   private async renderSelection(): Promise<HTMLElement[]> {
@@ -203,6 +212,9 @@ export class BottomPanel {
       if (m.dur) {
         rows.push(['Duration', ms(m.dur)]);
       }
+      if (m.score !== undefined) {
+        rows.push(['Score', m.score.toFixed(4)]);
+      }
       if (m.interaction) {
         const s = interactionSegments(m);
         rows.push(['Event', m.interaction.type]);
@@ -213,7 +225,7 @@ export class BottomPanel {
       return [
         h(
           'div',
-          { className: styles.details, 'data-testid': 'selection-details' },
+          { className: `${styles.details} ${styles.column}`, 'data-testid': 'selection-details' },
           h('div', { className: styles.detailsTitle }, m.name),
           this.grid(rows),
         ),
@@ -244,10 +256,10 @@ export class BottomPanel {
     }
     let title: string | HTMLElement = d.name;
     if (d.kind === TraceBoxKind.JsFrame && d.locationId !== undefined) {
-      const info = await this.options.calls.info(sel.threadId).catch(() => undefined);
-      const label = info && getLocationLabel(info.locations, d.locationId);
-      if (info) {
-        title = getFunctionName(info.locations, d.locationId);
+      const locations = await this.options.calls.locations(sel.threadId).catch(() => undefined);
+      const label = locations && getLocationLabel(locations, d.locationId);
+      if (locations) {
+        title = getFunctionName(locations, d.locationId);
       }
       if (label) {
         rows.push([
@@ -275,7 +287,7 @@ export class BottomPanel {
     return [
       h(
         'div',
-        { className: styles.details, 'data-testid': 'selection-details' },
+        { className: `${styles.details} ${styles.column}`, 'data-testid': 'selection-details' },
         h(
           'div',
           { className: styles.detailsTitle },
@@ -327,7 +339,7 @@ export class BottomPanel {
     );
   }
 
-  private renderBreakdown(summary: ITraceSummary) {
+  private renderBreakdown(summary: ITraceSummary): HTMLElement[] {
     const theme = this.options.theme();
     const total = summary.end - summary.start;
     const cats = [...Array(CATEGORY_COUNT).keys()].filter(
@@ -456,14 +468,16 @@ export class BottomPanel {
       ),
     );
 
-    return h(
-      'div',
-      { className: styles.summary, 'data-testid': 'summary' },
+    return [
       h('div', { className: styles.donutWrap }, svg as unknown as HTMLElement, legend),
-      summary.topEvents.length
-        ? top
-        : h('span', { className: styles.muted }, 'No events in this range'),
-    );
+      h(
+        'div',
+        { className: styles.column },
+        summary.topEvents.length
+          ? top
+          : h('span', { className: styles.muted }, 'No events in this range'),
+      ),
+    ];
   }
 
   // -------------------------------------------------------------------------
@@ -485,7 +499,7 @@ export class BottomPanel {
     const sel = { threadId: this.threadId, start: range.start, end: range.end };
     const view = bottomUp ? TreeView.BottomUp : TreeView.TopDown;
     const sort = bottomUp ? SortBy.Self : SortBy.Total;
-    const roots = await calls.children(sel, view, -1, sort, TREE_LIMIT);
+    const roots = await calls.children(view, -1, sort, TREE_LIMIT);
     if (!roots.rows.length) {
       return [
         h(
@@ -581,7 +595,7 @@ export class BottomPanel {
       }
       expanded = true;
       twisty.textContent = '▾';
-      const result = await this.options.calls.children(sel, view, row.id, sort, TREE_LIMIT);
+      const result = await this.options.calls.children(view, row.id, sort, TREE_LIMIT);
       if (!expanded) {
         return; // collapsed while loading
       }

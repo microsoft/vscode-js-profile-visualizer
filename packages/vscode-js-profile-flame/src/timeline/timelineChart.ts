@@ -54,6 +54,9 @@ import {
   markerLabel,
   markerTitles,
   MEASURE_ROW_HEIGHT,
+  LAYOUT_SHIFT_ROW_HEIGHT,
+  layoutShiftRadius,
+  layoutShifts,
 } from './markers';
 import styles from './timeline.css';
 
@@ -66,7 +69,8 @@ const FLAG_LONG = 1;
 const FLAG_WARNING = 2;
 const FLAG_MATCH = 4;
 const NO_LOCATION = 0xffffffff;
-const LOD_OVERSAMPLE = 4;
+/** Boxes the model merged from events narrower than the level of detail, named "(N events)". */
+const FLAG_AGGREGATE = 8;
 
 type TrackLayer = IBoxLayer<number, ITrackBoxes>;
 
@@ -157,6 +161,7 @@ export class TimelineChart {
   private readonly sortedThreads: ITraceThread[];
   private readonly timings: ITimingsLayout;
   private readonly interactions: IInteractionsLayout;
+  private readonly layoutShifts: ITraceMarker[];
   private readonly colorCache = new WeakMap<TrackLayer, IColorEntry>();
   private readonly textWidths = new Map<string, number>();
   private readonly gpuLayers = new Set<number>();
@@ -174,6 +179,11 @@ export class TimelineChart {
 
   private view: IRange;
   private scrollTop = 0;
+  /**
+   * A restored scroll offset that may not fit yet: tracks grow as their boxes
+   * load, so it's re-applied after each layout until the user scrolls.
+   */
+  private pendingScroll?: number;
   private width = 0;
   private height = 0;
   private dpr = 1;
@@ -212,11 +222,12 @@ export class TimelineChart {
     this.expanded = { ...options.initial.expanded };
     this.hidden = new Set(options.initial.hidden);
     this.view = clampRange(options.initial.view ?? { start: 0, end: info.duration }, info.duration);
-    this.scrollTop = options.initial.scrollTop ?? 0;
+    this.pendingScroll = options.initial.scrollTop || undefined;
     this.sortedThreads = sortThreads(info.threads, info.defaultThreadId);
     this.activeThreadId = info.defaultThreadId;
     this.timings = layoutTimings(info.markers);
     this.interactions = layoutInteractions(info.markers);
+    this.layoutShifts = layoutShifts(info.markers);
 
     this.element = document.createElement('div');
     this.element.className = styles.chart;
@@ -305,6 +316,7 @@ export class TimelineChart {
 
   public setHidden(thread: ITraceThread, hidden: boolean) {
     const key = threadKey(thread);
+    this.pendingScroll = undefined;
     if (hidden) {
       this.hidden.add(key);
     } else {
@@ -393,6 +405,15 @@ export class TimelineChart {
         bodyHeight: this.interactions.height,
       });
     }
+    if (this.layoutShifts.length) {
+      specs.push({
+        key: 'layoutShifts',
+        kind: 'layoutShifts',
+        label: 'Layout shifts',
+        expanded: this.isExpanded('layoutShifts', true),
+        bodyHeight: LAYOUT_SHIFT_ROW_HEIGHT,
+      });
+    }
     for (const thread of this.sortedThreads) {
       const key = threadKey(thread);
       if (this.hidden.has(key)) {
@@ -409,12 +430,13 @@ export class TimelineChart {
     }
     this.layout = layoutTracks(specs);
     this.sizer.style.height = `${this.layout.height + ROW_HEIGHT * 2}px`;
-    this.setScrollTop(this.scrollTop);
+    this.reapplyScroll();
     this.requestData();
     this.requestRender();
   }
 
   private toggle(track: ITrackLayout) {
+    this.pendingScroll = undefined;
     this.expanded[track.key] = !track.expanded;
     if (track.threadId !== undefined) {
       this.setActiveThread(track.threadId);
@@ -460,18 +482,22 @@ export class TimelineChart {
     if (this.width <= 0) {
       return;
     }
-    // Trace events are short relative to a trace, and the model drops boxes
-    // below the level of detail rather than merging them, so ask for boxes
-    // down to a quarter of a device pixel: tasks stay visible when zoomed out.
-    const devicePx = Math.max(1, Math.round(this.width * this.dpr * LOD_OVERSAMPLE));
-    for (const track of this.visible()) {
+    const devicePx = Math.max(1, Math.round(this.width * this.dpr));
+    const visible = new Set(this.visible());
+    for (const track of this.layout.tracks) {
       if (track.kind === 'thread' && track.expanded && track.threadId !== undefined) {
         const t = this.threads.get(track.threadId);
+        // offscreen tracks still load their overview once, so their height
+        // (and so the layout, e.g. for a restored scroll offset) is known
+        const known = !!t?.data.layers(track.threadId).length;
+        if (!visible.has(track) && known) {
+          continue;
+        }
         t?.data.request(track.threadId, this.view, devicePx);
         if (t?.thread.hasSamples && !this.locationsRequested.has(track.threadId)) {
           // the thread's location table, for coloring JS frames by code category
           this.locationsRequested.add(track.threadId);
-          this.options.calls.info(track.threadId).then(
+          this.options.calls.locations(track.threadId).then(
             () => {
               this.themeVersion++;
               this.requestRender();
@@ -510,18 +536,33 @@ export class TimelineChart {
     this.requestRender();
   }
 
+  /** Scrolls on behalf of the user, which drops any restored offset. */
   private setScrollTop(value: number) {
+    this.pendingScroll = undefined;
+    this.applyScroll(value);
+  }
+
+  /** Clamps and applies a scroll offset, and keeps the scrollbar in sync. */
+  private applyScroll(value: number) {
     const max = Math.max(0, this.layout.height + ROW_HEIGHT * 2 - (this.height - RULER_HEIGHT));
     const next = Math.min(Math.max(0, value), max);
-    if (next !== this.scrollTop) {
-      this.scrollTop = next;
-      if (Math.abs(this.vscroll.scrollTop - next) > 0.5) {
-        this.vscroll.scrollTop = next;
-      }
+    const changed = next !== this.scrollTop;
+    this.scrollTop = next;
+    if (Math.abs(this.vscroll.scrollTop - next) > 0.5) {
+      this.vscroll.scrollTop = next;
+    }
+    if (changed) {
       this.requestData();
-      this.emitState();
+      if (this.pendingScroll === undefined) {
+        this.emitState();
+      }
       this.requestRender();
     }
+  }
+
+  /** Re-applies the current (or restored) offset after the layout or size changed. */
+  private reapplyScroll() {
+    this.applyScroll(this.pendingScroll ?? this.scrollTop);
   }
 
   private emitState() {
@@ -535,7 +576,7 @@ export class TimelineChart {
     this.statePending = false;
     this.options.onStateChange({
       view: this.animation?.to ?? this.view,
-      scrollTop: this.scrollTop,
+      scrollTop: this.pendingScroll ?? this.scrollTop,
       expanded: { ...this.expanded },
       hidden: [...this.hidden],
     });
@@ -620,6 +661,19 @@ export class TimelineChart {
       return item && { type: 'marker', marker: item.marker };
     }
 
+    if (track.kind === 'layoutShifts') {
+      let best: ITraceMarker | undefined;
+      let bestDist = Infinity;
+      for (const m of this.layoutShifts) {
+        const d = Math.abs(m.ts - value) / pxValue;
+        if (d <= layoutShiftRadius(m.score) + 2 && d < bestDist) {
+          best = m;
+          bestDist = d;
+        }
+      }
+      return best && { type: 'marker', marker: best };
+    }
+
     if (track.threadId === undefined) {
       return undefined;
     }
@@ -663,7 +717,12 @@ export class TimelineChart {
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
     this.disposables.push(() => mo.disconnect());
 
-    this.listen(this.vscroll, 'scroll', () => this.setScrollTop(this.vscroll.scrollTop));
+    this.listen(this.vscroll, 'scroll', () => {
+      // ignore the echo of our own updates
+      if (Math.abs(this.vscroll.scrollTop - this.scrollTop) > 0.5) {
+        this.setScrollTop(this.vscroll.scrollTop);
+      }
+    });
     this.listen(el, 'wheel', e => this.onWheel(e), { passive: false });
     this.listen(el, 'pointerdown', e => this.onPointerDown(e));
     this.listen(el, 'pointermove', e => this.onPointerMove(e));
@@ -799,6 +858,20 @@ export class TimelineChart {
       return;
     }
     const b = hit.layer.boxes;
+    if (b.flags[hit.index] & FLAG_AGGREGATE) {
+      // the model may describe an aggregate; otherwise zoom in to see its events
+      const x1 = b.x1[hit.index];
+      const x2 = b.x2[hit.index];
+      const threadId = hit.threadId;
+      this.boxDetails(threadId, b.boxId[hit.index]).then(
+        details =>
+          details
+            ? this.setSelection({ type: 'box', threadId, details })
+            : this.zoomTo(fitRange(x1, x2, this.options.info.duration, 0.05)),
+        e => this.options.onError(e),
+      );
+      return;
+    }
     const loc = b.locationId[hit.index];
     if (
       (e.ctrlKey || e.metaKey) &&
@@ -943,6 +1016,16 @@ export class TimelineChart {
       const i = hit.index;
       const dur = b.x2[i] - b.x1[i];
       const name = b.names[b.nameIndex[i]];
+      if (b.flags[i] & FLAG_AGGREGATE) {
+        rows.push([name]);
+        rows.push([
+          `${formatValue(dur, 'time')} span`,
+          categoryNames[b.category[i] as TraceCategory],
+        ]);
+        rows.push(['Events too short to show at this zoom. Double-click to zoom in.']);
+        this.showTooltipRows(rows, clientX, clientY);
+        return;
+      }
       const cached = this.detailsCache.get(`${hit.threadId}:${b.boxId[i]}`);
       rows.push([name]);
       rows.push([
@@ -987,6 +1070,9 @@ export class TimelineChart {
         `${markerTitles[m.kind] ?? ''} at ${formatValue(m.ts, 'time')}`,
         m.dur ? formatValue(m.dur, 'time') : undefined,
       ]);
+      if (m.score !== undefined) {
+        rows.push([`Score ${m.score.toFixed(4)}`]);
+      }
       if (m.interaction) {
         const p = m.interaction;
         rows.push([
@@ -997,6 +1083,10 @@ export class TimelineChart {
         ]);
       }
     }
+    this.showTooltipRows(rows, clientX, clientY);
+  }
+
+  private showTooltipRows(rows: [string, string?][], clientX: number, clientY: number) {
     this.tooltip.replaceChildren(
       ...rows.map(([text, extra], i) => {
         const div = document.createElement('div');
@@ -1058,8 +1148,8 @@ export class TimelineChart {
     if (cached) {
       return cached;
     }
-    this.options.calls.info(threadId).then(
-      info => this.locationInfoCache.set(threadId, info),
+    this.options.calls.locations(threadId).then(
+      locations => this.locationInfoCache.set(threadId, { locations }),
       () => undefined,
     );
     return undefined;
@@ -1104,7 +1194,7 @@ export class TimelineChart {
     this.overlay.width = Math.max(1, Math.round(width * dpr));
     this.overlay.height = Math.max(1, Math.round(height * dpr));
     this.updateFont();
-    this.setScrollTop(this.scrollTop);
+    this.reapplyScroll();
     this.requestData();
     this.render();
   }
@@ -1229,7 +1319,14 @@ export class TimelineChart {
       this.frameTimes.shift();
       this.frameIntervals.shift();
     }
-    if (this.firstFrame === undefined && draws.some(d => d.layer.boxes.x1.length)) {
+    // the first frame is complete once every visible, expanded thread has its boxes
+    const loaded = visible.every(
+      t =>
+        t.kind !== 'thread' ||
+        !t.expanded ||
+        !!this.threads.get(t.threadId!)?.data.layers(t.threadId!).length,
+    );
+    if (this.firstFrame === undefined && loaded && this.width > 0) {
       this.firstFrame = ended - this.mountedAt;
       this.element.dataset.ready = 'true';
     }
@@ -1333,7 +1430,8 @@ export class TimelineChart {
               ctx.fill();
             }
             const avail = right - left - 6;
-            if (avail < MIN_TEXT_WIDTH) {
+            // aggregates are only labelled when there's plenty of room
+            if (avail < (flags & FLAG_AGGREGATE ? 80 : MIN_TEXT_WIDTH)) {
               continue;
             }
             const text = this.fitText(b.names[b.nameIndex[i]], avail);
@@ -1371,6 +1469,8 @@ export class TimelineChart {
         this.drawTimings(top);
       } else if (track.kind === 'interactions') {
         this.drawInteractions(top);
+      } else if (track.kind === 'layoutShifts') {
+        this.drawLayoutShifts(top);
       }
     }
 
@@ -1531,6 +1631,32 @@ export class TimelineChart {
     }
   }
 
+  private drawLayoutShifts(top: number) {
+    const { ctx, theme, width } = this;
+    const hovered = this.hover?.hit.type === 'marker' ? this.hover.hit.marker : undefined;
+    const mid = top + LAYOUT_SHIFT_ROW_HEIGHT / 2;
+    for (const m of this.layoutShifts) {
+      const x = this.x(m.ts);
+      const r = layoutShiftRadius(m.score);
+      if (x < -r || x > width + r) {
+        continue;
+      }
+      ctx.beginPath();
+      ctx.moveTo(x, mid - r);
+      ctx.lineTo(x + r, mid);
+      ctx.lineTo(x, mid + r);
+      ctx.lineTo(x - r, mid);
+      ctx.closePath();
+      ctx.fillStyle = theme.dark ? '#b388ff' : '#7e57c2';
+      ctx.fill();
+      if (m === hovered || this.isSelectedMarker(m)) {
+        ctx.strokeStyle = theme.focus;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+  }
+
   private drawInteractions(top: number) {
     const { ctx, theme, width } = this;
     const hovered = this.hover?.hit.type === 'marker' ? this.hover.hit.marker : undefined;
@@ -1632,6 +1758,10 @@ export class TimelineChart {
     },
     get scrollTop() {
       return this.chart.scrollTop;
+    },
+    /** The native scrollbar's offset, which must match scrollTop. */
+    get scrollbarTop() {
+      return this.chart.vscroll.scrollTop;
     },
     get firstFrame() {
       return this.chart.firstFrame;
@@ -1812,6 +1942,12 @@ export class TimelineChart {
             top + FLAG_ROW_HEIGHT + row * MEASURE_ROW_HEIGHT + 1,
             MEASURE_ROW_HEIGHT - 3,
           );
+        }
+      } else if (track.kind === 'layoutShifts') {
+        for (const m of this.layoutShifts) {
+          const r = layoutShiftRadius(m.score);
+          const x = this.x(m.ts);
+          push(m, x - r, x + r, top + LAYOUT_SHIFT_ROW_HEIGHT / 2 - r, r * 2);
         }
       } else if (track.kind === 'interactions') {
         for (const { marker, row } of this.interactions.items) {

@@ -39,6 +39,7 @@ const mockTrace = () => {
     callTree: (...args: number[]) => callTree(args),
     getTrack: () => ({ traceFilter }),
     getSummary: () => ({ traceFilter }),
+    getThreadLocations: (threadId: number) => ({ threadId }),
     setFilter: (f: QueryExpr | null) => {
       traceFilter = f;
       log.push(`trace filter ${f ? (f as { value: string }).value : 'null'}`);
@@ -149,6 +150,14 @@ describe('trace documents in the worker', () => {
       id: '3#2',
       filter: exprA,
     });
+  });
+
+  it('gets thread locations from the model without selecting a call tree', async () => {
+    const { client, log, open } = setup();
+    open();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await client.call('trace.getThreadLocations', 3)).to.deep.equal({ threadId: 3 } as any);
+    expect(log.filter(l => l.startsWith('create'))).to.deep.equal([]);
   });
 
   it('keeps trace filters per client', async () => {

@@ -317,6 +317,14 @@ window.addEventListener('drop', e => {
 
 setTheme(state.theme);
 
+// start loading right away rather than after listing the fixtures
+const initialFixture = params.get('fixture');
+if (params.get('mock') === 'trace') {
+  loadMockTrace(Number(params.get('scale')) || 1);
+} else if (initialFixture) {
+  loadFixture(initialFixture);
+}
+
 fetch('/fixtures/')
   .then(r => r.json())
   .then(({ fixtures }: { fixtures: { name: string; size: number }[] }) => {
@@ -325,11 +333,8 @@ fetch('/fixtures/')
         h('option', { value: f.name }, `${f.name} (${(f.size / 1024 / 1024).toFixed(1)} MB)`),
       );
     }
-    const fixture = params.get('fixture');
-    if (params.get('mock') === 'trace') {
-      loadMockTrace(Number(params.get('scale')) || 1);
-    } else if (fixture) {
-      loadFixture(fixture);
+    if (state.fixture) {
+      fixtureSelect.value = state.fixture;
     }
   })
   .catch(e => log(`could not list fixtures: ${e}`));

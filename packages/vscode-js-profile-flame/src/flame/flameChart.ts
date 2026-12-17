@@ -95,6 +95,8 @@ export interface IDebugBox {
   x2: number;
   depth: number;
   matches: boolean;
+  /** A merged run of frames narrower than the level of detail. */
+  aggregate: boolean;
   /** Client (viewport) coordinates. */
   rect: { x: number; y: number; width: number; height: number };
 }
@@ -363,6 +365,7 @@ export class FlameChart {
         this.classes,
         layer.boxes.matches,
         entry?.colors,
+        layer.boxes.aggregate,
       );
       entry = { colors, version: ++colorVersion, themeVersion: this.themeVersion };
       this.colorCache.set(layer, entry);
@@ -784,6 +787,11 @@ export class FlameChart {
       return;
     }
     const { layer, index } = hit;
+    if (layer.boxes.aggregate?.[index]) {
+      // a merged run of frames too narrow to show: not a function, so zoom in
+      this.zoomTo(fitRange(layer.boxes.x1[index], layer.boxes.x2[index], this.total()));
+      return;
+    }
     if (e.ctrlKey || e.metaKey) {
       this.options.onOpen(layer.boxes.locationId[index], e.altKey);
     }
@@ -911,6 +919,32 @@ export class FlameChart {
     const boxId = b.boxId[index];
     const total = this.total();
     const value = b.x2[index] - b.x1[index];
+
+    if (b.aggregate?.[index]) {
+      if (changed || this.tooltip.hidden) {
+        clearTimeout(this.hoverTimer);
+        this.hoverToken++;
+        this.tooltip.replaceChildren(
+          el('div', styles.tooltipName, 'Merged frames'),
+          el(
+            'div',
+            styles.tooltipStats,
+            `${formatValue(value, this.options.unit)} (${formatPercent(
+              value,
+              total,
+            )}), mostly ${getFunctionName(locations, loc)}`,
+          ),
+          el(
+            'div',
+            styles.tooltipHint,
+            'Frames too narrow to show at this zoom. Click to zoom in.',
+          ),
+        );
+      }
+      this.tooltip.hidden = false;
+      this.positionTooltip(hover);
+      return;
+    }
 
     if (changed || this.tooltip.hidden) {
       const name = el('div', styles.tooltipName, getFunctionName(locations, loc));
@@ -1198,7 +1232,8 @@ export class FlameChart {
               ctx.fillStyle = theme.hoverOverlay;
               ctx.fillRect(left, y, right - left - 1, ROW_HEIGHT - 1);
             }
-            if (locationId[i] === selectedLoc) {
+            const merged = !!layer.boxes.aggregate?.[i];
+            if (locationId[i] === selectedLoc && !merged) {
               ctx.strokeStyle = theme.focus;
               ctx.globalAlpha = 0.6;
               ctx.lineWidth = 1;
@@ -1206,10 +1241,11 @@ export class FlameChart {
               ctx.globalAlpha = 1;
             }
             const avail = right - left - 6;
-            if (avail < MIN_TEXT_WIDTH) {
+            // merged runs only get a neutral label, and only with plenty of room
+            if (avail < (merged ? 90 : MIN_TEXT_WIDTH)) {
               continue;
             }
-            const name = getFunctionName(locations, locationId[i]);
+            const name = merged ? '(merged frames)' : getFunctionName(locations, locationId[i]);
             const full = this.textWidth(name);
             let text = name;
             if (full > avail) {
@@ -1394,6 +1430,7 @@ export class FlameChart {
             x2: b.x2[i],
             depth: d,
             matches: b.matches ? b.matches[i] === 1 : true,
+            aggregate: !!b.aggregate?.[i],
             rect: { x: rect.left + left, y: rect.top + y, width: right - left, height: ROW_HEIGHT },
           });
         }

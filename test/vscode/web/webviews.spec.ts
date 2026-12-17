@@ -219,6 +219,66 @@ test.describe('profile visualizers in VS Code for the web', () => {
     });
   }
 
+  // Cold start: time from opening the file in a fresh workbench to the first
+  // rendered rows/frame, with the model load breakdown logged by the worker.
+  // Reported (not asserted, beyond a generous bound) since CI machines vary.
+  for (const [name, ext, testId] of [
+    ['small.cpuprofile', TABLE, 'row'],
+    ['Trace-20261217T102700.json.gz', FLAME, 'trace-view'],
+  ] as const) {
+    test(`cold start: ${name}`, async ({ page }, testInfo) => {
+      test.skip(
+        !existsSync(join(__dirname, '..', '..', '..', '.vscode-test', 'workspace', name)),
+        'fixture not available',
+      );
+      const logs: string[] = [];
+      let start = 0;
+      const collect = (text: string) => {
+        const m = /(profile model worker: \w+|\w+ model ready in .*)/.exec(text);
+        if (m && !logs.some(l => l.includes(m[1]))) {
+          logs.push(`${m[1]} @${Date.now() - start}ms`);
+        }
+      };
+      page.on('console', m => collect(m.text()));
+      page.on('worker', w => w.on('console', m => collect(m.text())));
+      await openWorkbench(page);
+      start = Date.now();
+      await openFile(page, name);
+      // poll quickly (expect.poll backs off to 1s, too coarse to measure)
+      const visible = async () => {
+        for (const f of page.frames()) {
+          if (
+            f.parentFrame()?.url().includes(`extensionId=${ext}`) &&
+            (await f
+              .getByTestId(testId)
+              .first()
+              .isVisible()
+              .catch(() => false)) &&
+            (testId !== 'trace-view' ||
+              !/Loading/.test(
+                (await f
+                  .getByTestId('status')
+                  .textContent()
+                  .catch(() => '')) ?? '',
+              ))
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
+      while (!(await visible())) {
+        expect(Date.now() - start, 'time to first content').toBeLessThan(30_000);
+        await page.waitForTimeout(20);
+      }
+      const elapsed = Date.now() - start;
+      const summary = `${name}: first content after ${elapsed}ms; ${logs.join('; ')}`;
+      testInfo.annotations.push({ type: 'cold-start', description: summary });
+      console.log(summary);
+      expect(elapsed).toBeLessThan(20_000);
+    });
+  }
+
   test('webviews use the workbench theme and fonts', async ({ page }) => {
     await openWorkbench(page);
     await openFile(page, 'small.cpuprofile');

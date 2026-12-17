@@ -175,6 +175,12 @@ export interface IFlameBoxes {
   boxId: Uint32Array;
   /** When a filter is active, 1 if the box matches the filter. */
   matches?: Uint8Array;
+  /**
+   * 1 if the box is an aggregate of adjacent boxes narrower than minWidth (it takes
+   * the locationId covering most of the run; boxId has bit 31 set and
+   * getFlameBoxDetails returns null for it).
+   */
+  aggregate?: Uint8Array;
   /** Deepest depth across the whole flame graph (not just this range). */
   maxDepth: number;
   /** Total x extent of the graph (µs or bytes). */
@@ -528,7 +534,11 @@ export interface ITrackBoxes {
   locationId: Uint32Array;
   /** Stable id for `getTrackBoxDetails`. */
   boxId: Uint32Array;
-  /** Bit flags: 1 = long task, 2 = has warning (e.g. forced reflow), 4 = matches filter. */
+  /**
+   * Bit flags: 1 = long task, 2 = has warning (e.g. forced reflow), 4 = matches filter,
+   * 8 = aggregate (a run of adjacent boxes narrower than minWidth merged into one;
+   * named like "(N events)"; boxId has bit 31 set).
+   */
   flags: Uint8Array;
   maxDepth: number;
 }

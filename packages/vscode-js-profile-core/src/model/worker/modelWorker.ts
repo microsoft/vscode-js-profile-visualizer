@@ -60,6 +60,7 @@ const traceMethods: Record<keyof TraceMethods, true> = {
   getTrackBoxDetails: true,
   getSummary: true,
   getActivity: true,
+  getThreadLocations: true,
   selectCallTree: true,
   setFilter: true,
 };
@@ -151,6 +152,9 @@ export const looksLikeTrace = (chunk: Uint8Array, isFirst: boolean) =>
 const FEED_CHUNK = 4 * 1024 * 1024;
 const PROGRESS_INTERVAL_MS = 100;
 
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+const ms = (v: number) => Math.round(v);
+
 const errorMessage = (e: unknown) =>
   e instanceof Error ? e.message : typeof e === 'string' ? e : JSON.stringify(e);
 
@@ -199,6 +203,8 @@ export class ModelWorker {
   private whenOpened: (() => void)[] = [];
   /** Filters of `callTree.*` and `heap.*` requests. */
   private readonly filters = new ClientFilters();
+  /** Load timings (ms), logged once the model is ready. */
+  private readonly timings = { open: 0, wasm: 0, ready: 0 };
   /** Filters of `trace.*` requests (box flags in getTrack). */
   private readonly traceFilters = new ClientFilters();
 
@@ -213,11 +219,20 @@ export class ModelWorker {
         if (message.streaming) {
           this.stream = new ChunkQueue();
         }
+        this.timings.open = now();
         this.model = this.open(message);
         this.whenOpened.forEach(r => r());
         this.whenOpened = [];
         this.model.then(
-          () => this.progress({ type: 'modelProgress', phase: 'ready', progress: 1 }),
+          () => {
+            this.timings.ready = now();
+            const t = this.timings;
+            console.info(
+              `[js-profile-visualizer] ${message.kind} model ready in ${ms(t.ready - t.open)}ms ` +
+                `(wasm ${ms(t.wasm - t.open)}ms, parse ${ms(t.ready - t.wasm)}ms)`,
+            );
+            this.progress({ type: 'modelProgress', phase: 'ready', progress: 1 });
+          },
           e =>
             this.progress({
               type: 'modelProgress',
@@ -314,6 +329,7 @@ export class ModelWorker {
   private async open(msg: IWorkerOpenMessage): Promise<LoadedModel> {
     this.progress({ type: 'modelProgress', phase: 'reading', progress: 0 });
     const wasm = await this.env.loadWasm(msg.wasm);
+    this.timings.wasm = now();
     this.memory = wasm.memory;
     const source = await this.source(msg);
 

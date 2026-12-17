@@ -124,10 +124,12 @@ export const computeTrackColors = (
       rgb = categoryColor(theme, category);
     }
     let [r, g, b] = rgb;
-    if (filterActive && !(boxes.flags[i] & 4)) {
-      r += (br - r) * 0.75;
-      g += (bg - g) * 0.75;
-      b += (bb - b) * 0.75;
+    // aggregates of tiny events are a lighter shade; non-matches are dimmed
+    const fade = filterActive && !(boxes.flags[i] & 4) ? 0.75 : boxes.flags[i] & 8 ? 0.3 : 0;
+    if (fade) {
+      r += (br - r) * fade;
+      g += (bg - g) * fade;
+      b += (bb - b) * fade;
     }
     const o = i * 4;
     out[o] = r;

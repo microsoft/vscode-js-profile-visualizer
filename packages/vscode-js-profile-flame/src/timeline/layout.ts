@@ -9,7 +9,7 @@ export const TRACK_HEADER_HEIGHT = 22;
 /** Space below an expanded track's boxes. */
 export const TRACK_PADDING = 6;
 
-export type TrackKind = 'timings' | 'interactions' | 'thread';
+export type TrackKind = 'timings' | 'interactions' | 'layoutShifts' | 'thread';
 
 export interface ITrackSpec {
   /** Stable key, e.g. `thread:100:1`, used to persist expansion. */

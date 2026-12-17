@@ -275,8 +275,8 @@ export const mount: ViewMount = (container, client, host) => {
   };
 
   const open = (threadId: number, locationId: number, toSide: boolean) =>
-    calls.info(threadId).then(
-      i => host.openDocument(getOpenDocumentRequest(i.locations, locationId, toSide)),
+    calls.locations(threadId).then(
+      locations => host.openDocument(getOpenDocumentRequest(locations, locationId, toSide)),
       e => setStatus(errorText(e), true),
     );
 

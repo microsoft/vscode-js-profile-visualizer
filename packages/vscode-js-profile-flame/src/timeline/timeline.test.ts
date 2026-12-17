@@ -26,6 +26,8 @@ import {
   FLAG_ROW_HEIGHT,
   interactionSegments,
   layoutInteractions,
+  layoutShiftRadius,
+  layoutShifts,
   layoutTimings,
   MEASURE_ROW_HEIGHT,
   stackRows,
@@ -191,6 +193,20 @@ const trackBoxes = (boxes: [number, number, number, TraceCategory, number?][]): 
   maxDepth: Math.max(...boxes.map(b => b[2])),
 });
 
+describe('layout shifts', () => {
+  it('sorts shifts and sizes them by score', () => {
+    const shifts = layoutShifts([
+      { ...marker(0, TraceMarkerKind.LayoutShift, 50), score: 0.1 },
+      marker(1, TraceMarkerKind.UserMark, 10),
+      { ...marker(2, TraceMarkerKind.LayoutShift, 20), score: 0.001 },
+    ]);
+    expect(shifts.map(m => m.id)).toEqual([2, 0]);
+    expect(layoutShiftRadius(0)).toBe(3);
+    expect(layoutShiftRadius(0.001)).toBeLessThan(layoutShiftRadius(0.1));
+    expect(layoutShiftRadius(5)).toBe(9);
+  });
+});
+
 describe('track boxes', () => {
   const boxes = trackBoxes([
     [0, 100, 0, TraceCategory.System],
@@ -217,5 +233,16 @@ describe('track boxes', () => {
     const filtered = computeTrackColors(theme, boxes, undefined, true);
     expect([filtered[8], filtered[9], filtered[10]]).toEqual([plain[8], plain[9], plain[10]]); // matches
     expect(filtered[12]).toBeGreaterThan(plain[12]); // dimmed toward the white background
+  });
+
+  it('draws aggregates of tiny events lighter', () => {
+    const theme = { dark: false, background: [255, 255, 255] } as unknown as IFlameTheme;
+    const aggregate = trackBoxes([
+      [0, 10, 0, TraceCategory.Rendering],
+      [10, 20, 0, TraceCategory.Rendering, 8],
+    ]);
+    const colors = computeTrackColors(theme, aggregate, undefined, false);
+    expect(colors[4]).toBeGreaterThan(colors[0]);
+    expect(colors[7]).toBe(255);
   });
 });

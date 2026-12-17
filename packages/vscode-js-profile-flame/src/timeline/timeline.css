@@ -183,17 +183,37 @@
   padding: 6px 10px;
 }
 
+/* the summary tab lays out in columns that scroll on their own */
+.panelBodyColumns {
+  overflow-y: hidden;
+  overflow-x: auto;
+}
+
 .summary {
   display: flex;
   gap: 24px;
-  align-items: flex-start;
-  flex-wrap: wrap;
+  height: 100%;
+  min-height: 0;
+}
+
+.column {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-height: 100%;
+  overflow-y: auto;
 }
 
 .donutWrap {
   display: flex;
+  flex-shrink: 0;
   gap: 12px;
-  align-items: center;
+  align-items: flex-start;
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.donutWrap svg {
+  flex-shrink: 0;
 }
 
 .legendTable {
@@ -243,9 +263,10 @@
 }
 
 .details {
-  margin-bottom: 10px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--vscode-panel-border, transparent);
+  flex: 0 1 380px;
+  min-width: 240px;
+  padding-right: 16px;
+  border-right: 1px solid var(--vscode-panel-border, transparent);
 }
 
 .detailsTitle {
