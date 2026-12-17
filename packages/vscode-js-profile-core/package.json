@@ -5,6 +5,6 @@
   "private": true,
   "dependencies": {
     "@vscode/codicons": "^0.0.35",
-    "@vscode/v8-profile-wasm": "file:../../../vscode-v8-heap-tools/v8-profile-wasm"
+    "@vscode/v8-profile-wasm": "^0.1.0"
   }
 }

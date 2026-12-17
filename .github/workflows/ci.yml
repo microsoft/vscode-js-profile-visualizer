@@ -10,9 +10,8 @@ permissions:
   contents: read
 
 env:
-  # The wasm models are built from microsoft/vscode-v8-heap-tools. Point this at
-  # `main` once the profile-model work there is merged.
-  HEAP_TOOLS_REF: rearch/profile-model
+  # Used for fixture generation. The wasm package is installed from the registry.
+  HEAP_TOOLS_REF: main
 
 jobs:
   test:
@@ -28,22 +27,6 @@ jobs:
           repository: microsoft/vscode-v8-heap-tools
           ref: ${{ env.HEAP_TOOLS_REF }}
           path: vscode-v8-heap-tools
-
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-          targets: wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: vscode-v8-heap-tools
-
-      # Must match the `wasm-bindgen` version pinned in v8-profile-wasm/Cargo.toml.
-      - name: Install wasm-bindgen-cli
-        run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
-
-      - name: Build wasm models
-        run: node vscode-v8-heap-tools/v8-profile-wasm/build.mjs
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

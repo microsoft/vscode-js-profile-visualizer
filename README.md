@@ -40,21 +40,14 @@ Profiles are parsed and queried by Rust models compiled to WebAssembly: the `@vs
 
 ## Building
 
-Check out [vscode-v8-heap-tools](https://github.com/microsoft/vscode-v8-heap-tools) next to this repository, and build its wasm package first. `@vscode/v8-profile-wasm` is a `file:` dependency of `vscode-js-profile-core` that points to `../vscode-v8-heap-tools/v8-profile-wasm`.
+The extensions use the published `@vscode/v8-profile-wasm` package.
 
 ```sh
-git clone https://github.com/microsoft/vscode-v8-heap-tools ../vscode-v8-heap-tools
-
-# needs Rust, the wasm32 target and wasm-bindgen-cli at the version pinned in v8-profile-wasm/Cargo.toml
-rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130 --locked
-node ../vscode-v8-heap-tools/v8-profile-wasm/build.mjs   # outputs v8-profile-wasm/pkg
-
 npm install
 npm run compile        # production builds of both extensions (compile:table / compile:flame for one)
 ```
 
-- `npm run compile:dev` builds without minification, and `npm run watch` rebuilds everything on change (`watch:table` or `watch:flame` for one extension). After changing Rust code, rerun the wasm build and then `compile`.
+- `npm run compile:dev` builds without minification, and `npm run watch` rebuilds everything on change (`watch:table` or `watch:flame` for one extension).
 - The launch configurations in `.vscode` run both extensions in desktop VS Code or in the web extension host.
 - `npm run pack` builds both extensions and packages them as `.vsix` files.
 
@@ -63,6 +56,12 @@ npm run compile        # production builds of both extensions (compile:table / c
 `npm run playground` serves http://localhost:5199. It runs the table and flame views outside of VS Code against the model worker, with light and dark themes and a log of host calls. Load profiles from the file picker, by drag and drop, or from the fixtures in `../vscode-v8-heap-tools/fixtures` (set `PROFILE_FIXTURES` to use another folder). Use `?fixture=small.cpuprofile&view=table` (or `view=flame`) to open a fixture directly.
 
 ## Testing
+
+Tests and the playground use fixtures and fixture-generation scripts from [vscode-v8-heap-tools](https://github.com/microsoft/vscode-v8-heap-tools). Check it out next to this repository:
+
+```sh
+git clone https://github.com/microsoft/vscode-v8-heap-tools ../vscode-v8-heap-tools
+```
 
 Some tests use large fixtures that aren't committed. Generate them once into `../vscode-v8-heap-tools/fixtures` (tests that need them skip themselves when they're missing):
 
@@ -80,14 +79,14 @@ This writes `medium.heapsnapshot`, `large.heapprofile`, and `tsc-large.cpuprofil
 | `npm run test:integration` | The mocha suite in `test/vscode/suite`, inside desktop VS Code (`@vscode/test-electron`) with both extensions loaded. It covers model sharing between editors, freeing workers, code lenses, corrupt profiles and virtual file systems. |
 | `npm run test:web` | Playwright tests in `test/vscode/web`, against VS Code for the web (`@vscode/test-web`). They reach into the webviews to check that the views render, that the model runs in a Web Worker, and that there are no CSP or console errors. `node test/vscode/web/server.mjs` serves the same setup at http://localhost:3123 for manual testing. |
 
-Run `npm run compile` before the integration and web tests, which use the built extensions and copies of the fixtures (`PROFILE_FIXTURES`, as above). The first run downloads VS Code into `.vscode-test` or `.vscode-test-web`. CI (`.github/workflows/ci.yml`) builds the wasm from vscode-v8-heap-tools and runs every tier.
+Run `npm run compile` before the integration and web tests, which use the built extensions and copies of the fixtures (`PROFILE_FIXTURES`, as above). The first run downloads VS Code into `.vscode-test` or `.vscode-test-web`. CI (`.github/workflows/ci.yml`) installs the published wasm package, generates fixtures from vscode-v8-heap-tools, and runs every tier.
 
 ## Releasing
 
 The extensions bundle the wasm model, so `@vscode/v8-profile-wasm` has to be on npm before you publish them:
 
 1. Publish `@vscode/v8-profile-wasm` from vscode-v8-heap-tools (`npm publish` in `v8-profile-wasm`, whose `prepack` builds the wasm).
-2. In `packages/vscode-js-profile-core/package.json`, replace the `file:../../../vscode-v8-heap-tools/v8-profile-wasm` dependency with the published version, then run `npm install` and commit the lockfile.
+2. Update the `@vscode/v8-profile-wasm` version in `packages/vscode-js-profile-core/package.json`, then run `npm install` and commit the lockfile.
 3. Bump the extension versions, update `CHANGELOG.md`, then `npm run pack` and publish the `.vsix` files.
 
 ## Contributing
