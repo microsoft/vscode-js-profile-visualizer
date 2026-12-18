@@ -11,8 +11,7 @@ permissions:
 
 env:
   # Used for fixture generation. The wasm package is installed from the registry.
-  # TEMPORARY: feat/trace-model until microsoft/vscode-v8-heap-tools#24 is merged.
-  HEAP_TOOLS_REF: feat/trace-model
+  HEAP_TOOLS_REF: main
 
 jobs:
   test:
@@ -38,20 +37,6 @@ jobs:
       - name: Install dependencies
         working-directory: vscode-js-profile-visualizer
         run: npm ci
-
-      # TEMPORARY: trace support needs TraceParser/TraceModel from an unreleased
-      # @vscode/v8-profile-wasm (microsoft/vscode-v8-heap-tools#24). Remove these
-      # steps, bump the dependency and reset HEAP_TOOLS_REF to main once it's published.
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
-        with:
-          toolchain: stable
-          targets: wasm32-unknown-unknown
-
-      - name: Build and use the unreleased wasm package
-        run: |
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
-          node vscode-v8-heap-tools/v8-profile-wasm/build.mjs
-          cp vscode-v8-heap-tools/v8-profile-wasm/pkg/* vscode-js-profile-visualizer/node_modules/@vscode/v8-profile-wasm/pkg/
 
       - name: Generate large fixtures
         working-directory: vscode-js-profile-visualizer
