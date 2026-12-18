@@ -10,6 +10,7 @@ import {
 } from 'vscode-js-profile-core/src/model/protocol';
 import { hitTest, IBoxLayer, navigate, NavDirection, rowCount, rowRange } from './boxes';
 import { computeBoxColors, getColorClasses, IFlameTheme, readTheme } from './colors';
+import { createLiveRegion, zoomState } from './controls';
 import { FetchFlame, FlameData } from './flameData';
 import styles from './flame.css';
 import { createRenderer, IBoxRenderer, ILayerDraw } from './renderer';
@@ -18,6 +19,7 @@ import {
   clampRange,
   fitRange,
   IRange,
+  minSpan,
   panBy,
   pxToValue,
   revealRange,
@@ -54,6 +56,8 @@ export interface IFlameChartOptions {
   onOpen(locationId: number, toSide: boolean): void;
   onStateChange(state: IFlameChartState): void;
   onError(e: unknown): void;
+  /** Whether zooming in / out would do anything, for the zoom controls. */
+  onZoomState?(state: { canZoomIn: boolean; canZoomOut: boolean }): void;
 }
 
 interface IHover {
@@ -149,6 +153,7 @@ export class FlameChart {
   private readonly frameIntervals: number[] = [];
   private lastFrameAt = 0;
   private disposed = false;
+  private lastZoomKey = '';
 
   constructor(private readonly options: IFlameChartOptions) {
     const { info } = options;
@@ -159,9 +164,12 @@ export class FlameChart {
     this.element.className = styles.chart;
     this.element.tabIndex = 0;
     this.element.setAttribute('role', 'application');
+    this.element.setAttribute('aria-roledescription', 'flame chart');
     this.element.setAttribute(
       'aria-label',
-      'Flame chart. Arrow keys move the selection, plus and minus zoom, Enter zooms to the selected frame.',
+      'Flame chart. Arrow keys select frames: up for the caller, down for a callee, left and right for siblings. ' +
+        'W and S or plus and minus zoom, A and D pan, 0 shows everything, Enter zooms to the selection, ' +
+        'Control+Enter opens its source, Escape clears it. Tab to reach the details of the selection.',
     );
     this.element.dataset.testid = 'flame-chart';
 
@@ -183,7 +191,13 @@ export class FlameChart {
     this.tooltip.dataset.testid = 'flame-tooltip';
     this.tooltip.setAttribute('role', 'tooltip');
 
-    this.element.append(this.renderer.canvas, this.overlay, this.vscroll, this.tooltip);
+    this.element.append(
+      this.renderer.canvas,
+      this.overlay,
+      this.vscroll,
+      this.tooltip,
+      this.live.element,
+    );
     options.parent.append(this.element);
 
     this.theme = readTheme();
@@ -468,8 +482,27 @@ export class FlameChart {
   // -------------------------------------------------------------------------
   // Selection
 
+  private readonly live = createLiveRegion();
+
   private setSelected(details: IFlameBoxDetails | undefined) {
     this.selected = details;
+    if (details) {
+      const { locations } = this.options.info;
+      const { unit } = this.options;
+      const total = this.total();
+      const self = isNaN(details.selfValue)
+        ? ''
+        : `, self ${formatValue(details.selfValue, unit)} (${formatPercent(
+            details.selfValue,
+            total,
+          )})`;
+      this.live.announce(
+        `${getFunctionName(locations, details.locationId)}, total ${formatValue(
+          details.totalValue,
+          unit,
+        )} (${formatPercent(details.totalValue, total)})${self}, depth ${details.depth}`,
+      );
+    }
     this.options.onSelect(details ? { details, canGoBack: this.history.length > 0 } : undefined);
     this.requestRender();
   }
@@ -812,6 +845,24 @@ export class FlameChart {
       e.preventDefault();
       e.stopPropagation();
     };
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      const view = this.currentView();
+      const span = view.end - view.start;
+      switch (e.key.toLowerCase()) {
+        case 'w':
+          this.setView(zoomAround(view, (view.start + view.end) / 2, 0.8, this.total()));
+          return handled();
+        case 's':
+          this.setView(zoomAround(view, (view.start + view.end) / 2, 1.25, this.total()));
+          return handled();
+        case 'a':
+          this.setView(panBy(view, -span * 0.1, this.total()));
+          return handled();
+        case 'd':
+          this.setView(panBy(view, span * 0.1, this.total()));
+          return handled();
+      }
+    }
     switch (e.key) {
       case 'ArrowUp':
         this.navigate(NavDirection.Parent);
@@ -1112,6 +1163,12 @@ export class FlameChart {
     }
     if (this.frameIntervals.length > 600) {
       this.frameIntervals.shift();
+    }
+    const zoom = zoomState(view.end - view.start, this.total(), minSpan(this.total()));
+    const zoomKey = `${zoom.canZoomIn}:${zoom.canZoomOut}`;
+    if (zoomKey !== this.lastZoomKey) {
+      this.lastZoomKey = zoomKey;
+      this.options.onZoomState?.(zoom);
     }
     if (this.firstFrame === undefined && layers.some(l => l.boxes.x1.length)) {
       this.firstFrame = ended - this.mountedAt;

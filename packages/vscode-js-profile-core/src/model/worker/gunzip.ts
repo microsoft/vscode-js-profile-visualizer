@@ -138,5 +138,5 @@ export const decompressIfGzip = async (
   if (!gunzip) {
     return { ...source, chunks: all(), consumed: () => consumed };
   }
-  return { size: source.size, chunks: gunzip(all()), consumed: () => consumed };
+  return { size: source.size, chunks: gunzip(all()), consumed: () => consumed, gzipped: true };
 };

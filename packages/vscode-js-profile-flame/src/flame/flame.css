@@ -25,36 +25,6 @@
   flex-wrap: wrap;
 }
 
-.segmented {
-  display: inline-flex;
-  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, transparent));
-  border-radius: 3px;
-  overflow: hidden;
-}
-
-.segmented button {
-  font: inherit;
-  font-size: 12px;
-  padding: 2px 8px;
-  border: 0;
-  color: var(--vscode-foreground);
-  background: transparent;
-  cursor: pointer;
-}
-
-.segmented button + button {
-  border-left: 1px solid var(--vscode-input-border, var(--vscode-panel-border, transparent));
-}
-
-.segmented button[aria-pressed='true'] {
-  color: var(--vscode-inputOption-activeForeground, var(--vscode-button-foreground));
-  background: var(--vscode-inputOption-activeBackground, var(--vscode-button-background));
-}
-
-.segmented button:hover:not([aria-pressed='true']) {
-  background: var(--vscode-toolbar-hoverBackground);
-}
-
 .iconButton {
   display: inline-flex;
   align-items: center;
@@ -82,8 +52,8 @@
 }
 
 .iconButton:focus-visible,
-.segmented button:focus-visible,
-.frame:focus-visible {
+.frame:focus-visible,
+.frameSelect:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
   outline-offset: -1px;
 }
@@ -214,8 +184,9 @@
   font-weight: 600;
 }
 
+/* plain text: the tooltip follows the pointer and can't be clicked */
 .tooltipPath {
-  color: var(--vscode-textLink-foreground);
+  color: var(--vscode-descriptionForeground);
 }
 
 .tooltipStats {
@@ -325,9 +296,32 @@
   background: var(--vscode-list-hoverBackground);
 }
 
+/* the part of a stack row that selects the frame */
+.frameSelect {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  margin: 0 0 0 -8px;
+  padding: 0 0 0 8px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
 .frame[aria-current='true'] {
   color: var(--vscode-list-activeSelectionForeground, inherit);
   background: var(--vscode-list-activeSelectionBackground);
+}
+
+.frame[aria-current='true'] .frameLoc,
+.frame[aria-current='true'] .frameIndex {
+  color: inherit;
 }
 
 .frame .frameName {
@@ -389,4 +383,70 @@
   flex: 1 1 220px;
   max-width: 420px;
   min-width: 160px;
+}
+
+.zoomControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.shortcuts {
+  position: fixed;
+  z-index: 100;
+  max-width: min(420px, calc(100vw - 8px));
+  max-height: calc(100vh - 8px);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  font-family: var(--vscode-font-family);
+  font-size: 12px;
+  color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
+  background: var(--vscode-editorHoverWidget-background, var(--vscode-editorWidget-background));
+  border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-widget-border, transparent));
+  border-radius: 4px;
+  box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3));
+  outline: none;
+}
+
+.shortcuts:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
+.shortcutsTitle {
+  margin: 6px 0 2px;
+  font-weight: 600;
+}
+
+.shortcutsTitle:first-child {
+  margin-top: 0;
+}
+
+.shortcutsList {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 0;
+}
+
+.shortcutsList dt {
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.shortcutsList dd {
+  margin: 0;
+  color: var(--vscode-descriptionForeground);
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }

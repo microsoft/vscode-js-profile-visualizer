@@ -12,6 +12,7 @@ import {
   NodeType,
 } from 'vscode-js-profile-core/src/model/protocol';
 import { ColorClass, IFlameTheme, locationColor, readTheme } from '../flame/colors';
+import { createLiveRegion } from '../flame/controls';
 import { h, icon, loadError } from '../flame/dom';
 import styles from '../flame/flame.css';
 import { formatPercent, formatValue } from '../flame/ticks';
@@ -163,7 +164,8 @@ export const mount: ViewMount = (container, client, host, config) => {
         'button',
         {
           className: styles.iconButton,
-          'aria-label': 'Less depth',
+          title: 'Less retainer depth',
+          'aria-label': 'Less retainer depth',
           'data-testid': 'depth-less',
           onClick: () => setDepth(depth - 1),
         },
@@ -174,7 +176,8 @@ export const mount: ViewMount = (container, client, host, config) => {
         'button',
         {
           className: styles.iconButton,
-          'aria-label': 'More depth',
+          title: 'More retainer depth',
+          'aria-label': 'More retainer depth',
           'data-testid': 'depth-more',
           onClick: () => setDepth(depth + 1),
         },
@@ -211,11 +214,20 @@ export const mount: ViewMount = (container, client, host, config) => {
   );
   const details = h('section', { className: styles.details, 'data-testid': 'details' });
   details.hidden = true;
-  const view = h('div', { className: styles.view }, toolbar, icicle, details);
+  const live = createLiveRegion();
+  const idPrefix = `retainer-${Math.random().toString(36).slice(2)}`;
+  const view = h('div', { className: styles.view }, toolbar, icicle, details, live.element);
   container.replaceChildren(view);
 
   const select = (n: IRetainerTreeNode | undefined) => {
     selected = n;
+    if (n) {
+      live.announce(
+        `${nodeName(n.node)}, retained ${formatValue(n.node.retainedSize, 'bytes')}${
+          n.parent ? `, retains ${nodeName(n.parent.node)} via ${edgeLabel(n.node)}` : ''
+        }`,
+      );
+    }
     render();
   };
 
@@ -350,7 +362,7 @@ export const mount: ViewMount = (container, client, host, config) => {
             : null,
         ),
       ),
-      h('div', { className: styles.stackTitle }, 'Retainer path · click to select'),
+      h('div', { className: styles.stackTitle }, 'Retainer path'),
       h(
         'ol',
         { className: `${styles.stack} ${rstyles.path}` },
@@ -359,27 +371,24 @@ export const mount: ViewMount = (container, client, host, config) => {
             'li',
             {
               className: styles.frame,
-              role: 'button',
-              tabindex: 0,
               'aria-current': p === n ? 'true' : undefined,
               'data-testid': 'path-node',
-              onClick: () => select(p),
-              onKeydown: (e: KeyboardEvent) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  select(p);
-                }
-              },
             },
-            h('span', {
-              className: styles.swatch,
-              style: `background:${nodeColor(theme, p.node.type, p.node.index)}`,
-            }),
-            h('span', { className: styles.frameName }, nodeName(p.node)),
             h(
-              'span',
-              { className: styles.frameLoc },
-              p.parent ? `${edgeLabel(p.node)} → ${nodeName(p.parent.node)}` : '(selected object)',
+              'button',
+              { className: styles.frameSelect, onClick: () => select(p) },
+              h('span', {
+                className: styles.swatch,
+                style: `background:${nodeColor(theme, p.node.type, p.node.index)}`,
+              }),
+              h('span', { className: styles.frameName }, nodeName(p.node)),
+              h(
+                'span',
+                { className: styles.frameLoc },
+                p.parent
+                  ? `${edgeLabel(p.node)} → ${nodeName(p.parent.node)}`
+                  : '(selected object)',
+              ),
             ),
           ),
         ),
@@ -421,6 +430,7 @@ export const mount: ViewMount = (container, client, host, config) => {
           'aria-level': n.depth + 1,
           'data-testid': 'retainer',
           'data-index': node.index,
+          id: `${idPrefix}-${node.index}-${n.depth}`,
           title: [
             nodeName(node),
             `${nodeTypeNames[node.type] ?? ''} · self ${formatValue(
@@ -487,6 +497,15 @@ export const mount: ViewMount = (container, client, host, config) => {
     }
     canvas.style.height = `${(maxDepth + 1) * ROW + 8}px`;
     canvas.replaceChildren(...items);
+    // the tree keeps focus; the selected node is its active descendant
+    const active =
+      selected &&
+      canvas.querySelector(`[id="${idPrefix}-${selected.node.index}-${selected.depth}"]`);
+    if (active) {
+      icicle.setAttribute('aria-activedescendant', active.id);
+    } else {
+      icicle.removeAttribute('aria-activedescendant');
+    }
     renderDetails();
   };
 

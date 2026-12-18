@@ -76,181 +76,6 @@
   }
 }
 
-.cell {
-  min-width: 0;
-  height: 100%;
-  overflow: hidden;
-  padding: 0 8px;
-  position: relative;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.value {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--vscode-editor-font-family);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.bar {
-  position: absolute;
-  left: 2px;
-  top: 3px;
-  bottom: 3px;
-  border-radius: 2px;
-  max-width: calc(100% - 4px);
-  background: var(--vscode-charts-blue, var(--vscode-progressBar-background));
-  opacity: 0.16;
-  pointer-events: none;
-}
-
-.num {
-  position: relative;
-}
-
-.pct {
-  position: relative;
-  min-width: 42px;
-  text-align: right;
-  color: var(--vscode-descriptionForeground);
-}
-
-.name {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  padding-right: 4px;
-}
-
-.fn {
-  flex: 0 0 auto;
-  max-width: calc(100% - 24px);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.file {
-  flex: 0 1 auto;
-  min-width: 0;
-  margin-left: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  direction: rtl;
-  text-align: left;
-  font-size: 12px;
-  color: var(--vscode-descriptionForeground);
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.file:hover {
-  color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground));
-  text-decoration: underline;
-}
-
-.file > bdi {
-  direction: ltr;
-}
-
-.dim {
-  opacity: 0.65;
-}
-
-.match {
-  background: var(--vscode-editor-findMatchHighlightBackground);
-  outline: 1px solid var(--vscode-editor-findMatchHighlightBorder, transparent);
-  border-radius: 2px;
-}
-
-.actions {
-  display: none;
-  margin-left: auto;
-  padding-left: 8px;
-  flex-shrink: 0;
-  align-items: center;
-}
-
-:global([role='treeitem']):hover .actions,
-:global([role='treeitem']):focus .actions,
-:global([role='treeitem'][aria-selected='true']) .actions {
-  display: flex;
-}
-
-.iconButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: 3px;
-  background: none;
-  color: var(--vscode-icon-foreground, inherit);
-  cursor: pointer;
-}
-
-.iconButton:hover {
-  background: var(--vscode-toolbar-hoverBackground, rgba(90, 93, 94, 0.31));
-}
-
-.iconButton:focus-visible {
-  outline: 1px solid var(--vscode-focusBorder);
-  outline-offset: -1px;
-}
-
-.iconButton:disabled {
-  opacity: 0.4;
-  cursor: default;
-  background: none;
-}
-
-.iconButton[aria-pressed='true'] {
-  background: var(--vscode-inputOption-activeBackground);
-}
-
-.segmented {
-  display: inline-flex;
-  flex-shrink: 0;
-  border: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
-  border-radius: 2px;
-  overflow: hidden;
-}
-
-.segment {
-  height: 22px;
-  padding: 0 8px;
-  border: 0;
-  background: var(--vscode-input-background);
-  color: var(--vscode-foreground);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.segment + .segment {
-  border-left: 1px solid var(--vscode-input-border, var(--vscode-widget-border, transparent));
-}
-
-.segment:hover {
-  background: var(--vscode-list-hoverBackground);
-}
-
-.segment[aria-checked='true'] {
-  background: var(--vscode-button-background);
-  color: var(--vscode-button-foreground);
-}
-
-.segment:focus-visible {
-  outline: 1px solid var(--vscode-focusBorder);
-  outline-offset: -1px;
-}
-
 .split {
   display: flex;
   flex-direction: column;
@@ -284,8 +109,23 @@
   background-clip: content-box;
 }
 
-.sash:hover {
+.sash:hover,
+.sash:focus-visible {
   background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder));
+  outline: 0;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  outline: 0;
+}
+
+.pane:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
 }
 
 .paneHeader {
@@ -376,7 +216,7 @@
 }
 
 .sep {
-  opacity: 0.6;
+  color: var(--vscode-descriptionForeground);
   padding: 0 4px;
 }
 
@@ -418,4 +258,18 @@
   padding: 16px;
   text-align: center;
   color: var(--vscode-descriptionForeground);
+}
+
+.labeled {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+/* secondary text takes the selection's foreground, for contrast */
+:global([role='treeitem'][aria-selected='true']) .objId,
+:global([role='treeitem'][aria-selected='true']) .count,
+:global([role='treeitem'][aria-selected='true']) .edge {
+  color: inherit;
 }

@@ -235,15 +235,15 @@ for (const source of sources) {
         .toBeGreaterThan((v.end - v.start) * 0.98);
 
       await page.getByTestId('tab-bottomUp').click();
-      const rows = page.getByTestId('tree-row');
+      const rows = page.getByTestId('bottom-up').getByTestId('row');
       await expect(rows.first()).toBeVisible();
-      const roots = await rows.count();
       await page.getByTestId('tab-callTree').click();
-      await expect(page.getByTestId('call-tree')).toBeVisible();
-      const first = page.getByTestId('tree-row').first();
-      await first.click();
-      await expect.poll(() => page.getByTestId('tree-row').count()).toBeGreaterThan(1);
-      expect(roots).toBeGreaterThan(0);
+      const tree = page.getByTestId('call-tree');
+      await expect(tree).toBeVisible();
+      const first = tree.getByTestId('row').first();
+      await first.getByTestId('twistie').click();
+      await expect(first).toHaveAttribute('aria-expanded', 'true');
+      await expect(tree.locator('[role=treeitem][aria-level="2"]').first()).toBeVisible();
     });
 
     test('filter dims non-matching boxes', async ({ page }) => {
@@ -264,26 +264,24 @@ for (const source of sources) {
       await open(page, source.url);
       const tracks = await debug<ReturnType<ITimelineDebug['tracks']>>(page, 'd.tracks()');
       const key = tracks.find(t => t.kind === 'thread' && !t.expanded)!.key;
-      // scroll it into view with the keyboard
-      const chart = (await page.getByTestId('timeline-chart').boundingBox())!;
-      await page.getByTestId('timeline-chart').focus();
-      const header = async () =>
+      const expanded = async () =>
         (await debug<ReturnType<ITimelineDebug['tracks']>>(page, 'd.tracks()')).find(
           t => t.key === key,
-        )!.header;
-      for (let i = 0; i < 40 && (await header()).y + 22 > chart.y + chart.height; i++) {
-        await page.keyboard.press('ArrowDown');
-      }
-      const collapsed = { key, header: await header() };
-      await page.mouse.click(collapsed.header.x + 40, collapsed.header.y + 10);
-      await expect
-        .poll(
-          async () =>
-            (await debug<ReturnType<ITimelineDebug['tracks']>>(page, 'd.tracks()')).find(
-              t => t.key === collapsed.key,
-            )?.expanded,
-        )
-        .toBe(true);
+        )?.expanded;
+      // headers are buttons: focusing one scrolls it into view, Enter toggles it
+      const button = page.locator(`[data-testid=track-header][data-key="${key}"]`);
+      await expect(button).toHaveAttribute('aria-expanded', 'false');
+      await button.focus();
+      await page.keyboard.press('Enter');
+      await expect.poll(expanded).toBe(true);
+      await expect(button).toHaveAttribute('aria-expanded', 'true');
+      // and the mouse
+      const header = (await debug<ReturnType<ITimelineDebug['tracks']>>(page, 'd.tracks()')).find(
+        t => t.key === key,
+      )!.header;
+      await page.mouse.click(header.x + 40, header.y + 10);
+      await expect.poll(expanded).toBe(false);
+      const collapsed = { key };
 
       // hide it from the threads menu
       await page.getByTestId('threads-menu').click();
@@ -331,7 +329,10 @@ for (const source of sources) {
             (await view(page)).end - (await view(page)).start < before.end - before.start,
         )
         .toBe(true);
-      await page.getByTestId('reset-zoom').click();
+      // (the reset button is disabled unless zoomed)
+      if (await page.getByTestId('reset-zoom').isEnabled()) {
+        await page.getByTestId('reset-zoom').click();
+      }
       await expect.poll(async () => (await view(page)).end).toBe(before.end);
       await page.mouse.dblclick(aggregate.rect.x + aggregate.rect.width / 2, aggregate.rect.y + 8);
       await expect
@@ -380,6 +381,111 @@ test('timeline state survives switching views', async ({ page }) => {
   await expect(page.getByTestId('tab-bottomUp')).toHaveAttribute('aria-selected', 'true');
 });
 
+test('keyboard: select events, zoom, pan, open sources and switch tabs', async ({ page }) => {
+  await open(page, '/?mock=trace&view=trace');
+  const chart = page.getByTestId('timeline-chart');
+  await chart.focus();
+  const sel = () =>
+    page.evaluate(() => {
+      const s = (
+        window.__timelineDebug as unknown as {
+          selection?: {
+            type: string;
+            details?: { boxId: number; depth: number; kind: number; name: string };
+          };
+        }
+      ).selection;
+      return s?.details && { ...s.details };
+    });
+
+  // zoom in with W and the zoom controls stay in sync
+  await expect(page.getByTestId('zoom-out')).toBeDisabled();
+  await expect(page.getByTestId('reset-zoom')).toBeDisabled();
+  await page.keyboard.down('w');
+  await page.waitForTimeout(400);
+  await page.keyboard.up('w');
+  await expect(page.getByTestId('zoom-out')).toBeEnabled();
+  await expect(page.getByTestId('reset-zoom')).toBeEnabled();
+
+  // arrows select: the first top-level event, then down into a JS frame
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(async () => (await sel())?.depth).toBe(0);
+  await expect(page.getByTestId('live-region')).toContainText((await sel())!.name);
+  for (let i = 0; i < 8 && (await sel())?.kind !== JS_FRAME; i++) {
+    const before = (await sel())!.boxId;
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(async () => (await sel())?.boxId).not.toBe(before);
+  }
+  expect((await sel())?.kind).toBe(JS_FRAME);
+  await page.keyboard.press('Control+Enter');
+  await expect(page.getByTestId('console')).toContainText('openDocument');
+  const depth = (await sel())!.depth;
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(async () => (await sel())?.depth).toBe(depth - 1);
+
+  // 0 shows everything again
+  await page.keyboard.press('0');
+  await expect(page.getByTestId('reset-zoom')).toBeDisabled();
+
+  // the tabs follow the tabs pattern
+  await page.getByTestId('tab-summary').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByTestId('tab-bottomUp')).toBeFocused();
+  await expect(page.getByTestId('tab-bottomUp')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('track headers are one tab stop with arrow keys between them', async ({ page }) => {
+  await open(page, '/?mock=trace&view=trace');
+  const headers = page.getByTestId('track-header');
+  const count = await headers.count();
+  expect(count).toBeGreaterThan(3);
+  const tabStops = () =>
+    headers.evaluateAll(hs => hs.filter(h => (h as HTMLElement).tabIndex === 0).length);
+  expect(await tabStops()).toBe(1);
+
+  // Tab from the chart reaches the first header, then leaves the headers
+  await page.getByTestId('timeline-chart').focus();
+  await page.keyboard.press('Tab');
+  await expect(headers.first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(headers.nth(2)).toBeFocused();
+  expect(await tabStops()).toBe(1);
+  await page.keyboard.press('End');
+  await expect(headers.nth(count - 1)).toBeFocused();
+  const before = await headers.nth(count - 1).getAttribute('aria-expanded');
+  await page.keyboard.press('Space');
+  await expect(headers.nth(count - 1)).not.toHaveAttribute('aria-expanded', before!);
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))).not.toBe(
+    'track-header',
+  );
+});
+
+test('summary columns can be scrolled with the keyboard', async ({ page }) => {
+  await open(page, '/?mock=trace&view=trace');
+  const regions = page.locator('[data-testid=summary] [role=region]');
+  await expect(regions.first()).toBeVisible();
+  for (const region of await regions.all()) {
+    await expect(region).toHaveAttribute('tabindex', '0');
+    await expect(region).toHaveAttribute('aria-label', /.+/);
+  }
+});
+
+test('zoom controls zoom in and out, and are disabled when they do nothing', async ({ page }) => {
+  await open(page, '/?mock=trace&view=trace');
+  const span = async () => (await view(page)).end - (await view(page)).start;
+  const full = await span();
+  await page.getByTestId('zoom-in').click();
+  await expect.poll(span).toBeLessThan(full);
+  await page.getByTestId('zoom-out').click();
+  await expect.poll(span).toBe(full);
+  await expect(page.getByTestId('zoom-out')).toBeDisabled();
+  await page.getByTestId('zoom-in').click();
+  await page.getByTestId('reset-zoom').click();
+  await expect.poll(span).toBe(full);
+});
+
 test('the vertical scroll position is restored', async ({ page }) => {
   test.skip(!(await hasFixture(page, 'chrome-page.json.gz')), 'chrome-page.json.gz not available');
   await open(page, '/?fixture=chrome-page.json.gz&view=trace');
@@ -410,12 +516,9 @@ test('the vertical scroll position is restored', async ({ page }) => {
   }
 
   // the first scrollbar interaction continues from there
-  await page
-    .locator('[data-testid=timeline-chart] > div')
-    .first()
-    .evaluate(el => {
-      el.scrollTop += 20;
-    });
+  await page.getByTestId('timeline-scrollbar').evaluate(el => {
+    el.scrollTop += 20;
+  });
   await expect.poll(async () => (await scroll()).scrollTop).toBe(target + 20);
 });
 

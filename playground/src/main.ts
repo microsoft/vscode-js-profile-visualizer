@@ -45,7 +45,7 @@ const kindFromName = (name: string) => {
   const lower = name.toLowerCase();
   return /\.json(\.gz)?$|^node_trace\..*\.log$/.test(lower)
     ? 'trace'
-    : kinds.find(k => lower.endsWith(`.${k}`));
+    : kinds.find(k => lower.endsWith(`.${k}`) || lower.endsWith(`.${k}.gz`));
 };
 
 const params = new URLSearchParams(location.search);

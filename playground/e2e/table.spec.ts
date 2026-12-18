@@ -393,3 +393,96 @@ test.describe('heap snapshot table', () => {
       .toBe(true);
   });
 });
+
+test.describe('keyboard and screen reader support', () => {
+  test('the query help stays within the viewport at any width', async ({ page }) => {
+    for (const width of [1200, 480, 320]) {
+      await page.setViewportSize({ width, height: 600 });
+      await open(page, 'small.cpuprofile');
+      await page.getByTestId('filter-help').click();
+      const help = page.getByTestId('query-help');
+      await expect(help).toBeVisible();
+      const box = (await help.boundingBox())!;
+      expect(box.x, `left edge at ${width}px`).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, `right edge at ${width}px`).toBeLessThanOrEqual(width);
+      expect(box.y + box.height).toBeLessThanOrEqual(600);
+      // Escape closes it and returns focus to the help button
+      await help.focus();
+      await page.keyboard.press('Escape');
+      await expect(help).toHaveCount(0);
+      await expect(page.getByTestId('filter-help')).toBeFocused();
+    }
+  });
+
+  test('announces the number of filter matches', async ({ page }) => {
+    await open(page, 'small.cpuprofile');
+    const live = page.getByTestId('filter-live');
+    await expect(live).toHaveAttribute('aria-live', 'polite');
+    await page.getByTestId('filter').fill('fib');
+    await expect(live).toHaveText('1 match');
+    await page.getByTestId('filter').fill('');
+    await expect(live).toHaveText('');
+  });
+
+  test('switches the tree view with the arrow keys', async ({ page }) => {
+    const tree = await open(page, 'small.cpuprofile');
+    await page.getByTestId('view-bottom-up').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByTestId('view-top-down')).toBeFocused();
+    await expect(page.getByTestId('view-top-down')).toHaveAttribute('aria-checked', 'true');
+    await expect(tree.getByRole('tree')).toHaveAttribute('aria-label', 'Top-down call tree');
+  });
+
+  test('opens, uses and closes the callers pane from the keyboard', async ({ page }) => {
+    const tree = await open(page, 'small.cpuprofile');
+    const workload = rowByName(tree, 'workload');
+    await workload.click();
+    await page.keyboard.press('Shift+F10');
+    const pane = page.getByRole('region', { name: 'Callers and callees of workload' });
+    await expect(pane).toBeFocused();
+
+    // Tab reaches the pane's controls and lists
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('callers-close')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('callers').getByRole('treeitem').first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('callers-subject')).toContainText('cpu');
+
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('callers-pane')).toHaveCount(0);
+    await expect(workload).toBeFocused();
+  });
+
+  test('resizes the bottom pane with the keyboard', async ({ page }) => {
+    const tree = await open(page, 'small.cpuprofile');
+    await rowByName(tree, 'workload').click({ button: 'right' });
+    const sash = page.getByTestId('sash');
+    const before = Number(await sash.getAttribute('aria-valuenow'));
+    await sash.focus();
+    await page.keyboard.press('ArrowUp');
+    await expect(sash).toHaveAttribute('aria-valuenow', String(before + 20));
+  });
+
+  test('reaches the retainers pane with Tab', async ({ page }) => {
+    const tree = await open(page, 'issue183-crash.heapsnapshot');
+    await rowsOf(tree).first().click();
+    await page.keyboard.press('ArrowRight');
+    const member = tree.locator('[role=treeitem][aria-level="2"]').first();
+    await expect(member).toBeVisible();
+    await page.keyboard.press('ArrowDown');
+    await expect(member).toBeFocused();
+    const retainers = page.getByTestId('retainers');
+    await expect(retainers.getByRole('treeitem').first()).toBeVisible();
+    // the sash, the graph button, then the retainers tree
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('sash')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByTestId('pane-retainers-graph')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(retainers.getByRole('treeitem').first()).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(retainers.getByRole('treeitem').first()).toHaveAttribute('aria-expanded', 'true');
+  });
+});

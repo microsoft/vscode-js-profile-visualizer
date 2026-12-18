@@ -22,7 +22,7 @@ import type {
   IInitializedWasm,
   ITraceModelWasm,
 } from '../wasm';
-import { decompressIfGzip, Gunzip } from './gunzip';
+import { decompressIfGzip, Gunzip, isGzip } from './gunzip';
 import { TraceCallTrees } from './traceCallTrees';
 
 /**
@@ -97,7 +97,12 @@ export interface IDocumentSource {
    * map 1:1 to the source (e.g. decompressed). Defaults to the chunks' size.
    */
   consumed?: () => number;
+  /** Whether `chunks` are decompressed from gzip, so `size` is the compressed size. */
+  gzipped?: boolean;
 }
+
+/** Rough expansion of gzipped JSON profiles, to choose streaming parsers by compressed size. */
+const GZIP_RATIO_ESTIMATE = 8;
 
 /**
  * CPU profiles larger than this are fed to the streaming parser, which needs
@@ -158,6 +163,42 @@ const indexOfBytes = (haystack: Uint8Array, needle: Uint8Array) => {
 export const looksLikeTrace = (chunk: Uint8Array, isFirst: boolean) =>
   (isFirst && chunk[0] === 0x1f && chunk[1] === 0x8b) ||
   traceMarkers.some(m => indexOfBytes(chunk, m) !== -1);
+
+/** A document opened as a trace that isn't one. Reported with `reason: 'notTrace'`. */
+export class NotATraceError extends Error {
+  constructor() {
+    super(NOT_A_TRACE_MESSAGE);
+  }
+}
+
+/** How far into a document to look for trace keys before giving up early. */
+export const TRACE_SNIFF_BYTES = 1024 * 1024;
+const metadataMarker = textEncoder.encode('"metadata"');
+const isSpace = (b: number) => b === 0x20 || b === 0x0a || b === 0x0d || b === 0x09;
+
+/**
+ * Sniffs the start of a document, so files that aren't traces are rejected
+ * quickly instead of being parsed whole: 'no' if it isn't JSON, or has no
+ * trace key (or DevTools "metadata", which may come before the events)
+ * within the first {@link TRACE_SNIFF_BYTES}. 'maybe' until then.
+ */
+export const sniffTrace = (head: Uint8Array, complete: boolean): 'yes' | 'no' | 'maybe' => {
+  let i = 0;
+  // skip a UTF-8 BOM and whitespace
+  if (head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf) {
+    i = 3;
+  }
+  while (i < head.length && isSpace(head[i])) {
+    i++;
+  }
+  if (i < head.length && head[i] !== 0x7b /* { */ && head[i] !== 0x5b /* [ */) {
+    return 'no';
+  }
+  if (looksLikeTrace(head, false) || indexOfBytes(head, metadataMarker) !== -1) {
+    return 'yes';
+  }
+  return complete || head.length >= TRACE_SNIFF_BYTES ? 'no' : 'maybe';
+};
 
 /** Slice size used when feeding already-buffered bytes to the snapshot parser. */
 const FEED_CHUNK = 4 * 1024 * 1024;
@@ -250,6 +291,7 @@ export class ModelWorker {
               phase: 'error',
               progress: 1,
               error: errorMessage(e),
+              ...(e instanceof NotATraceError ? { reason: 'notTrace' as const } : {}),
             }),
         );
         return;
@@ -357,7 +399,9 @@ export class ModelWorker {
       return this.openTrace(wasm, source);
     }
 
-    if (shouldStreamParse(msg.kind, source.size, this.env.streamThreshold)) {
+    const estimatedSize =
+      source.gzipped && source.size !== undefined ? source.size * GZIP_RATIO_ESTIMATE : source.size;
+    if (shouldStreamParse(msg.kind, estimatedSize, this.env.streamThreshold)) {
       if (msg.kind !== 'heapsnapshot') {
         this.diagnostic(`streaming parse of a ${msg.kind} (${source.size} bytes)`);
       }
@@ -396,34 +440,49 @@ export class ModelWorker {
     const parser = new wasm.api.TraceParser();
     let evidence = false;
     let first = true;
+    // the start of the (decompressed) document, until sniffed
+    let head: Uint8Array | undefined = new Uint8Array(0);
     let model: ITraceModelWasm;
     try {
       for await (const chunk of this.withProgress(source, 'parsing')) {
         if (!evidence) {
           evidence = looksLikeTrace(chunk, first);
         }
+        if (head && first && isGzip(chunk)) {
+          head = undefined; // compressed: only the wasm parser can look inside
+        }
         first = false;
+        if (head && !evidence) {
+          const prev: Uint8Array = head;
+          const next = new Uint8Array(Math.min(prev.length + chunk.length, TRACE_SNIFF_BYTES));
+          next.set(prev);
+          next.set(chunk.subarray(0, next.length - prev.length), prev.length);
+          head = next;
+          if (sniffTrace(next, false) === 'no') {
+            throw new NotATraceError();
+          }
+        }
         parser.write(chunk);
       }
       if (!evidence) {
         // every event has a "ph"; JSON without any isn't a trace, whatever the parser says
-        throw new Error(NOT_A_TRACE_MESSAGE);
+        throw new NotATraceError();
       }
       this.progress({ type: 'modelProgress', phase: 'indexing', progress: -1 });
     } catch (e) {
       parser.free();
-      throw evidence ? e : new Error(NOT_A_TRACE_MESSAGE);
+      throw evidence ? e : new NotATraceError();
     }
 
     try {
       model = parser.finish();
     } catch (e) {
-      throw evidence ? e : new Error(NOT_A_TRACE_MESSAGE);
+      throw evidence ? e : new NotATraceError();
     }
 
     if (!evidence && model.getInfo().eventCount === 0) {
       model.free();
-      throw new Error(NOT_A_TRACE_MESSAGE);
+      throw new NotATraceError();
     }
 
     return {

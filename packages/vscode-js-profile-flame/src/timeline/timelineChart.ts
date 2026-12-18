@@ -14,8 +14,9 @@ import {
   TraceMarkerKind,
 } from 'vscode-js-profile-core/src/model/protocol';
 import { getLocationLabel } from 'vscode-js-profile-core/src/client/locations';
-import { hitTest, IBoxLayer, rowRange } from '../flame/boxes';
+import { hitTest, IBoxLayer, navigate, NavDirection, rowRange } from '../flame/boxes';
 import { IFlameTheme, readTheme } from '../flame/colors';
+import { createLiveRegion, zoomState } from '../flame/controls';
 import { FlameData } from '../flame/flameData';
 import { createRenderer, IBoxRenderer, ILayerDraw } from '../flame/renderer';
 import { formatTick, formatValue, getTicks } from '../flame/ticks';
@@ -23,8 +24,10 @@ import {
   clampRange,
   fitRange,
   IRange,
+  minSpan,
   panBy,
   pxToValue,
+  revealRange,
   valueToPx,
   zoomAround,
 } from '../flame/viewport';
@@ -102,6 +105,8 @@ export interface ITimelineOptions {
   onActiveThread(threadId: number): void;
   onOpen(threadId: number, locationId: number, toSide: boolean): void;
   onError(e: unknown): void;
+  /** Whether zooming in / out would do anything, for the zoom controls. */
+  onZoomState?(state: { canZoomIn: boolean; canZoomOut: boolean }): void;
 }
 
 interface IThreadTrack {
@@ -215,6 +220,13 @@ export class TimelineChart {
   private readonly frameIntervals: number[] = [];
   private lastFrameAt = 0;
   private disposed = false;
+  private lastZoomKey = '';
+  private readonly live = createLiveRegion();
+  /** Real buttons over the canvas-drawn track headers, for keyboard and screen readers. */
+  private readonly headerLayer: HTMLElement;
+  private readonly headerButtons = new Map<string, HTMLButtonElement>();
+  /** The header that is the (single) tab stop of the headers. */
+  private headerTabStop?: string;
   private activeThreadId: number;
 
   constructor(private readonly options: ITimelineOptions) {
@@ -233,9 +245,14 @@ export class TimelineChart {
     this.element.className = styles.chart;
     this.element.tabIndex = 0;
     this.element.setAttribute('role', 'application');
+    this.element.setAttribute('aria-roledescription', 'timeline');
     this.element.setAttribute(
       'aria-label',
-      'Timeline. W/S zoom, A/D pan, click to select, double-click to zoom to an event.',
+      'Timeline. W and S or plus and minus zoom, A and D pan, 0 shows everything. ' +
+        'Arrow keys select events on the selected thread: up for the parent, down for a child, ' +
+        'left and right for siblings. Enter zooms to the selection, Control+Enter opens the source of a ' +
+        'JavaScript function, Escape clears it. Page Up and Page Down scroll the tracks; ' +
+        'Tab reaches the track headers and the details below.',
     );
     this.element.dataset.testid = 'timeline-chart';
 
@@ -246,6 +263,7 @@ export class TimelineChart {
     this.ctx = this.overlay.getContext('2d')!;
     this.vscroll = document.createElement('div');
     this.vscroll.className = styles.vscroll;
+    this.vscroll.dataset.testid = 'timeline-scrollbar';
     this.vscroll.style.top = `${RULER_HEIGHT}px`;
     this.sizer = document.createElement('div');
     this.vscroll.append(this.sizer);
@@ -253,7 +271,43 @@ export class TimelineChart {
     this.tooltip.className = styles.tooltip;
     this.tooltip.hidden = true;
     this.tooltip.dataset.testid = 'timeline-tooltip';
-    this.element.append(this.renderer.canvas, this.overlay, this.vscroll, this.tooltip);
+    this.headerLayer = document.createElement('div');
+    this.headerLayer.className = styles.headerLayer;
+    this.headerLayer.style.top = `${RULER_HEIGHT}px`;
+    this.headerLayer.setAttribute('role', 'group');
+    this.headerLayer.setAttribute(
+      'aria-label',
+      'Tracks: arrow keys move between them, Enter expands or collapses',
+    );
+    // the headers are one tab stop; arrow keys move between them
+    this.headerLayer.addEventListener('keydown', e => {
+      const keys = this.layout.tracks.map(t => t.key);
+      const i = keys.indexOf(this.headerTabStop ?? keys[0]);
+      const next =
+        e.key === 'ArrowDown'
+          ? Math.min(keys.length - 1, i + 1)
+          : e.key === 'ArrowUp'
+          ? Math.max(0, i - 1)
+          : e.key === 'Home'
+          ? 0
+          : e.key === 'End'
+          ? keys.length - 1
+          : -1;
+      if (next >= 0) {
+        e.preventDefault();
+        this.headerTabStop = keys[next];
+        this.syncHeaderButtons();
+        this.headerButtons.get(keys[next])?.focus();
+      }
+    });
+    this.element.append(
+      this.renderer.canvas,
+      this.overlay,
+      this.headerLayer,
+      this.vscroll,
+      this.tooltip,
+      this.live.element,
+    );
     options.parent.append(this.element);
 
     this.theme = readTheme();
@@ -298,6 +352,17 @@ export class TimelineChart {
 
   public resetZoom() {
     this.zoomTo({ start: 0, end: this.options.info.duration });
+  }
+
+  /** Zooms in (factor < 1) or out around the selection or the center. */
+  public zoomBy(factor: number) {
+    const view = this.animation?.to ?? this.view;
+    const sel = this.selection;
+    const anchor =
+      sel?.type === 'box'
+        ? Math.min(Math.max(sel.details.start + sel.details.duration / 2, view.start), view.end)
+        : (view.start + view.end) / 2;
+    this.zoomTo(zoomAround(view, anchor, factor, this.options.info.duration));
   }
 
   public setFilterActive(active: boolean) {
@@ -430,6 +495,7 @@ export class TimelineChart {
     }
     this.layout = layoutTracks(specs);
     this.sizer.style.height = `${this.layout.height + ROW_HEIGHT * 2}px`;
+    this.syncHeaderButtons(true);
     this.reapplyScroll();
     this.requestData();
     this.requestRender();
@@ -587,17 +653,38 @@ export class TimelineChart {
 
   private setSelection(selection: TimelineSelection | undefined) {
     this.selection = selection;
+    if (selection?.type === 'box') {
+      const d = selection.details;
+      this.live.announce(
+        `${d.name}, ${categoryNames[d.category] ?? ''}, ${formatValue(
+          d.duration,
+          'time',
+        )}, self ${formatValue(d.selfTime, 'time')}, at ${formatValue(d.start, 'time')}${
+          d.warning ? `. ${d.warning}` : ''
+        }`,
+      );
+    } else if (selection?.type === 'marker') {
+      const m = selection.marker;
+      this.live.announce(
+        `${markerTitles[m.kind] ?? 'Marker'} ${m.name} at ${formatValue(m.ts, 'time')}${
+          m.dur ? `, ${formatValue(m.dur, 'time')}` : ''
+        }`,
+      );
+    }
     this.options.onSelect(selection);
     this.requestRender();
   }
 
-  private async selectBox(threadId: number, boxId: number) {
+  private async selectBox(threadId: number, boxId: number, reveal = false) {
     const token = ++this.selectToken;
     this.setActiveThread(threadId);
     try {
-      const details = await this.options.client.call('trace.getTrackBoxDetails', threadId, boxId);
+      const details = await this.boxDetails(threadId, boxId);
       if (token === this.selectToken && details && !this.disposed) {
         this.setSelection({ type: 'box', threadId, details });
+        if (reveal) {
+          this.revealSelection();
+        }
       }
     } catch (e) {
       this.options.onError(e);
@@ -771,8 +858,12 @@ export class TimelineChart {
   }
 
   private onPointerDown(e: PointerEvent) {
-    if (e.button !== 0 || this.vscroll.contains(e.target as Node)) {
-      return;
+    if (
+      e.button !== 0 ||
+      this.vscroll.contains(e.target as Node) ||
+      this.headerLayer.contains(e.target as Node)
+    ) {
+      return; // the header buttons handle their own clicks
     }
     this.focus();
     this.drag = {
@@ -895,6 +986,9 @@ export class TimelineChart {
   }
 
   private onKeyDown(e: KeyboardEvent) {
+    if (e.target !== this.element) {
+      return; // e.g. Enter on a track header button
+    }
     const key = e.key.toLowerCase();
     if (!e.ctrlKey && !e.metaKey && !e.altKey && 'wasd'.includes(key) && key.length === 1) {
       e.preventDefault();
@@ -934,7 +1028,14 @@ export class TimelineChart {
         );
         return handled();
       case 'Enter':
-        this.zoomToSelection();
+        if ((e.ctrlKey || e.metaKey) && this.selection?.type === 'box') {
+          const d = this.selection.details;
+          if (d.kind === TraceBoxKind.JsFrame && d.locationId !== undefined) {
+            this.options.onOpen(this.selection.threadId, d.locationId, e.altKey);
+          }
+        } else {
+          this.zoomToSelection();
+        }
         return handled();
       case 'Escape':
         if (this.measure) {
@@ -945,11 +1046,180 @@ export class TimelineChart {
         }
         return handled();
       case 'ArrowUp':
-        this.setScrollTop(this.scrollTop - ROW_HEIGHT * 3);
+        this.navigateSelection(NavDirection.Parent);
         return handled();
       case 'ArrowDown':
-        this.setScrollTop(this.scrollTop + ROW_HEIGHT * 3);
+        this.navigateSelection(NavDirection.Child);
         return handled();
+      case 'ArrowLeft':
+        this.navigateSelection(NavDirection.Previous);
+        return handled();
+      case 'ArrowRight':
+        this.navigateSelection(NavDirection.Next);
+        return handled();
+      case 'PageUp':
+        this.setScrollTop(this.scrollTop - (this.height - RULER_HEIGHT) * 0.8);
+        return handled();
+      case 'PageDown':
+        this.setScrollTop(this.scrollTop + (this.height - RULER_HEIGHT) * 0.8);
+        return handled();
+    }
+  }
+
+  /** Keyboard selection of events on the active thread, like the flame chart's. */
+  private navigateSelection(direction: NavDirection) {
+    const sel = this.selection;
+    const threadId = sel?.type === 'box' ? sel.threadId : this.activeThreadId;
+    const track = this.layout.tracks.find(t => t.threadId === threadId);
+    if (!track) {
+      return;
+    }
+    if (!track.expanded) {
+      this.toggle(track);
+    }
+    const layers = this.threads.get(threadId)?.data.layers(threadId) ?? [];
+    if (!layers.length) {
+      return;
+    }
+    const pick = (x1: number, x2: number) => {
+      for (let i = layers.length - 1; i >= 0; i--) {
+        if (layers[i].query.start <= x1 && layers[i].query.end >= x2) {
+          return layers[i];
+        }
+      }
+      return layers[0];
+    };
+
+    if (sel?.type !== 'box') {
+      // start with the longest top-level event on screen
+      const layer = pick(this.view.start, this.view.end);
+      const [from, to] = rowRange(layer, 0, this.view.start, this.view.end);
+      let best = -1;
+      for (let i = from; i < to; i++) {
+        const b = layer.boxes;
+        if (
+          b.category[i] !== TraceCategory.Idle &&
+          (best === -1 || b.x2[i] - b.x1[i] > b.x2[best] - b.x1[best])
+        ) {
+          best = i;
+        }
+      }
+      if (best >= 0) {
+        this.selectBox(threadId, layer.boxes.boxId[best], true);
+      }
+      return;
+    }
+
+    const d = sel.details;
+    if (direction === NavDirection.Parent && d.stack.length > 1) {
+      this.selectBox(threadId, d.stack[d.stack.length - 2].boxId, true);
+      return;
+    }
+    const layer = pick(d.start, d.start + d.duration);
+    const index = navigate(
+      layer,
+      { x1: d.start, x2: d.start + d.duration, depth: d.depth },
+      direction,
+    );
+    if (index >= 0) {
+      this.selectBox(threadId, layer.boxes.boxId[index], true);
+    }
+  }
+
+  /** Pans (keeping the zoom) and scrolls so the selected event is visible. */
+  private revealSelection() {
+    const sel = this.selection;
+    if (sel?.type !== 'box') {
+      return;
+    }
+    const d = sel.details;
+    const next = revealRange(this.view, d.start, d.start + d.duration, this.options.info.duration);
+    if (next !== this.view) {
+      this.zoomTo(next);
+    }
+    const track = this.layout.tracks.find(t => t.threadId === sel.threadId);
+    if (track) {
+      const y = track.bodyTop + d.depth * ROW_HEIGHT;
+      const visible = this.height - RULER_HEIGHT;
+      if (y < this.scrollTop + TRACK_HEADER_HEIGHT) {
+        this.setScrollTop(y - TRACK_HEADER_HEIGHT - ROW_HEIGHT);
+      } else if (y + ROW_HEIGHT > this.scrollTop + visible) {
+        this.setScrollTop(y + ROW_HEIGHT * 2 - visible);
+      }
+    }
+  }
+
+  /** Keeps the header buttons over the canvas-drawn headers, in track order. */
+  private syncHeaderButtons(reorder = false) {
+    const keys = new Set(this.layout.tracks.map(t => t.key));
+    for (const [key, button] of this.headerButtons) {
+      if (!keys.has(key)) {
+        button.remove();
+        this.headerButtons.delete(key);
+        reorder = true;
+      }
+    }
+    for (const track of this.layout.tracks) {
+      let button = this.headerButtons.get(track.key);
+      if (!button) {
+        button = document.createElement('button');
+        button.className = styles.trackHeader;
+        button.dataset.testid = 'track-header';
+        button.dataset.key = track.key;
+        const key = track.key;
+        button.addEventListener('click', () => {
+          const t = this.layout.tracks.find(t => t.key === key);
+          if (t) {
+            this.toggle(t);
+          }
+        });
+        button.addEventListener('focus', () => {
+          if (this.headerTabStop !== key) {
+            this.headerTabStop = key;
+            this.syncHeaderButtons();
+          }
+          const t = this.layout.tracks.find(t => t.key === key);
+          const visible = this.height - RULER_HEIGHT;
+          if (
+            t &&
+            (t.top < this.scrollTop || t.top + TRACK_HEADER_HEIGHT > this.scrollTop + visible)
+          ) {
+            this.setScrollTop(t.top);
+          }
+        });
+        this.headerButtons.set(track.key, button);
+        reorder = true;
+      }
+      const thread =
+        track.threadId !== undefined ? this.threads.get(track.threadId)?.thread : undefined;
+      const label = `${track.label}${
+        thread ? `, ${formatValue(thread.busyTime, 'time')} busy` : ''
+      }`;
+      if (button.getAttribute('aria-label') !== label) {
+        button.setAttribute('aria-label', label);
+      }
+      button.setAttribute('aria-expanded', String(track.expanded));
+      const tabStop = keys.has(this.headerTabStop ?? '')
+        ? this.headerTabStop
+        : this.layout.tracks[0]?.key;
+      button.tabIndex = track.key === tabStop ? 0 : -1;
+      button.title = `${track.expanded ? 'Collapse' : 'Expand'} ${track.label}`;
+      const y = `translateY(${track.top - this.scrollTop}px)`;
+      if (button.style.transform !== y) {
+        button.style.transform = y;
+      }
+    }
+    if (reorder) {
+      const ordered = this.layout.tracks.map(t => this.headerButtons.get(t.key)!);
+      const current = Array.from(this.headerLayer.children);
+      if (ordered.length !== current.length || ordered.some((b, i) => b !== current[i])) {
+        // moving the focused header would blur it
+        const focused = document.activeElement;
+        this.headerLayer.replaceChildren(...ordered);
+        if (focused instanceof HTMLElement && this.headerLayer.contains(focused)) {
+          focused.focus();
+        }
+      }
     }
   }
 
@@ -1326,6 +1596,14 @@ export class TimelineChart {
         !t.expanded ||
         !!this.threads.get(t.threadId!)?.data.layers(t.threadId!).length,
     );
+    this.syncHeaderButtons();
+    const duration = this.options.info.duration;
+    const zoom = zoomState(this.view.end - this.view.start, duration, minSpan(duration));
+    const zoomKey = `${zoom.canZoomIn}:${zoom.canZoomOut}`;
+    if (zoomKey !== this.lastZoomKey) {
+      this.lastZoomKey = zoomKey;
+      this.options.onZoomState?.(zoom);
+    }
     if (this.firstFrame === undefined && loaded && this.width > 0) {
       this.firstFrame = ended - this.mountedAt;
       this.element.dataset.ready = 'true';

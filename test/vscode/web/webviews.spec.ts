@@ -163,7 +163,7 @@ test.describe('profile visualizers in VS Code for the web', () => {
     expectClean(w);
   });
 
-  test('opens a performance trace in the timeline, then the table', async ({ page }) => {
+  test('opens a performance trace in the table, then the timeline', async ({ page }) => {
     // copied into the workspace by test/vscode/setup.mjs when the fixture exists
     const name = 'Trace-20261217T102700.json.gz';
     test.skip(
@@ -176,12 +176,13 @@ test.describe('profile visualizers in VS Code for the web', () => {
     await openWorkbench(page);
     await openFile(page, name);
 
-    // Trace-*.json.gz opens in the timeline by default
-    const timeline = await webview(page, FLAME, 'trace-view');
-    await timeline.getByTestId('open-table').click();
+    // Trace-*.json.gz opens in the table by default
     const table = await webview(page, TABLE, 'thread-picker');
     await expect(table.getByTestId('call-tree').getByTestId('fn').first()).toBeVisible();
     await expect(table.getByTestId('status')).not.toHaveClass(/error/);
+    await expect(table.getByRole('combobox', { name: 'Thread:' })).toBeVisible();
+    await table.getByTestId('open-flame').click();
+    await webview(page, FLAME, 'trace-view');
 
     // read and parsed once for both editors, in a Web Worker, which gunzips natively
     expect(w.reads.get(name)).toBe(1);
@@ -225,9 +226,10 @@ test.describe('profile visualizers in VS Code for the web', () => {
   // Cold start: time from opening the file in a fresh workbench to the first
   // rendered rows/frame, with the model load breakdown logged by the worker.
   // Reported (not asserted, beyond a generous bound) since CI machines vary.
+  // first rows of the table, which is the default editor for both
   for (const [name, ext, testId] of [
     ['small.cpuprofile', TABLE, 'row'],
-    ['Trace-20261217T102700.json.gz', FLAME, 'trace-view'],
+    ['Trace-20261217T102700.json.gz', TABLE, 'row'],
   ] as const) {
     test(`cold start: ${name}`, async ({ page }, testInfo) => {
       test.skip(
@@ -256,14 +258,7 @@ test.describe('profile visualizers in VS Code for the web', () => {
               .getByTestId(testId)
               .first()
               .isVisible()
-              .catch(() => false)) &&
-            (testId !== 'trace-view' ||
-              !/Loading/.test(
-                (await f
-                  .getByTestId('status')
-                  .textContent()
-                  .catch(() => '')) ?? '',
-              ))
+              .catch(() => false))
           ) {
             return true;
           }

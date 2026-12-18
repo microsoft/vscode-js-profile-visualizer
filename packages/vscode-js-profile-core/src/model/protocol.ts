@@ -676,6 +676,11 @@ export interface IModelLoadProgress {
   progress: number;
   phase: 'reading' | 'parsing' | 'indexing' | 'ready' | 'error';
   error?: string;
+  /**
+   * For errors: `notTrace` when a document opened as a trace isn't one (e.g.
+   * an unrelated `.json.gz`), so the host can reopen it in the default editor.
+   */
+  reason?: 'notTrace';
 }
 
 /** Client-side interface used by webviews; implemented by both transports. */

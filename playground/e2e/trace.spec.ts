@@ -50,6 +50,25 @@ test.describe('performance traces', () => {
     expect(errors).toEqual([]);
   });
 
+  test('the thread picker is labelled and works from the keyboard', async ({ page }) => {
+    await page.goto(`/?fixture=${TRACE}&view=table`);
+    const picker = page.getByRole('combobox', { name: 'Thread:' });
+    await expect(picker).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('call-tree').getByTestId('fn').first()).toBeVisible();
+    const enabled = await picker
+      .locator('option:not([disabled])')
+      .evaluateAll(options => options.map(o => (o as HTMLOptionElement).value));
+    test.skip(enabled.length < 2, 'the trace has a single thread with samples');
+
+    await picker.focus();
+    const before = await picker.inputValue();
+    await page.keyboard.press(enabled.indexOf(before) === 0 ? 'ArrowDown' : 'ArrowUp');
+    await expect(picker).not.toHaveValue(before);
+    // the table reloads for the new thread, and focus stays on the picker
+    await expect(page.getByTestId('call-tree').getByTestId('fn').first()).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Thread:' })).toBeFocused();
+  });
+
   test('timeline opens and reopens the table on the same model', async ({ page }) => {
     await page.goto(`/?fixture=${TRACE}&view=trace`);
     await expect(page.getByTestId('trace-view')).toBeVisible({ timeout: 30_000 });

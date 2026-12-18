@@ -6,7 +6,14 @@ import { describe, expect, it } from 'vitest';
 import { ModelClient } from '../client';
 import type { QueryExpr, WorkerInboundMessage } from '../protocol';
 import type { IInitializedWasm } from '../wasm';
-import { IModelWorkerEnv, looksLikeTrace, ModelWorker, NOT_A_TRACE_MESSAGE } from './modelWorker';
+import {
+  IModelWorkerEnv,
+  looksLikeTrace,
+  ModelWorker,
+  NOT_A_TRACE_MESSAGE,
+  sniffTrace,
+  TRACE_SNIFF_BYTES,
+} from './modelWorker';
 import { ITraceCallTreeSource, TraceCallTrees } from './traceCallTrees';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -193,16 +200,47 @@ describe('trace documents in the worker', () => {
     await expect(client.call('heap.getInfo')).rejects.toThrow('not available');
   });
 
-  it('reports unrelated JSON as not a trace', async () => {
-    const { client, open } = setup();
+  it('reports unrelated JSON as not a trace, with a reason for the host', async () => {
+    const { client, open, parsed } = setup();
     open('{"name": "bad package.json"}');
     await expect(client.ready).rejects.toThrow(NOT_A_TRACE_MESSAGE);
+    expect(client.progress).to.deep.include({ phase: 'error', reason: 'notTrace' });
+    expect(parsed).to.deep.equal([]); // rejected by sniffing, before parsing
+  });
+
+  it('rejects large non-trace JSON early, without reading it all', async () => {
+    const chunks = [enc(`{"data":"${'x'.repeat(TRACE_SNIFF_BYTES)}`), enc('more')];
+    let pulled = 0;
+    const { client, worker } = setup({
+      openFile: async () => ({
+        chunks: (function* () {
+          for (const c of chunks) {
+            pulled++;
+            yield c;
+          }
+        })(),
+      }),
+    });
+    worker.handle({ type: 'open', kind: 'trace', path: '/x.json' });
+    await expect(client.ready).rejects.toThrow(NOT_A_TRACE_MESSAGE);
+    expect(pulled).to.equal(1);
   });
 
   it('keeps parser errors for files that look like traces', async () => {
     const { client, open } = setup();
     open('{"traceEvents":[{"ph": bad');
     await expect(client.ready).rejects.toThrow('expected value');
+  });
+});
+
+describe('sniffTrace', () => {
+  it('classifies the start of documents', () => {
+    expect(sniffTrace(enc('  [{"pid":1,"ph":"X"'), false)).to.equal('yes');
+    expect(sniffTrace(enc('\ufeff{"metadata":{"source":"DevTools"'), false)).to.equal('yes');
+    expect(sniffTrace(enc('{"name":"pkg"'), false)).to.equal('maybe');
+    expect(sniffTrace(enc('{"name":"pkg"}'), true)).to.equal('no');
+    expect(sniffTrace(enc('hello'), false)).to.equal('no');
+    expect(sniffTrace(new Uint8Array(TRACE_SNIFF_BYTES).fill(0x20), false)).to.equal('no');
   });
 });
 

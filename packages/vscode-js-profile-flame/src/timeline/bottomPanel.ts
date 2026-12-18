@@ -2,14 +2,13 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
+import { JSX, h as preactH, render as renderPreact } from 'preact';
 import { getFunctionName, getLocationLabel } from 'vscode-js-profile-core/src/client/locations';
+import { CallTreeView } from 'vscode-js-profile-core/src/client/tree/callTreeTable';
 import {
-  ICallTreeInfo,
   IModelClient,
   ITraceInfo,
   ITraceSummary,
-  ITreeRow,
-  SortBy,
   TraceBoxKind,
   TraceCategory,
   TreeView,
@@ -32,8 +31,10 @@ const tabs: [PanelTab, string][] = [
   ['callTree', 'Call Tree'],
 ];
 
-const TREE_LIMIT = 200;
 const ms = (us: number) => formatValue(us, 'time');
+
+/** Attributes of a scrolling column: keyboard users can focus it to scroll it. */
+const scrollRegion = (label: string) => ({ role: 'region', tabindex: 0, 'aria-label': label });
 
 export interface IBottomPanelOptions {
   client: IModelClient;
@@ -57,6 +58,7 @@ export class BottomPanel {
   private readonly rangeLabel: HTMLElement;
   private readonly tabButtons = new Map<PanelTab, HTMLButtonElement>();
   private tab: PanelTab;
+  private panelUid = '';
   private range: IRange;
   private threadId: number;
   private selection?: TimelineSelection;
@@ -68,28 +70,60 @@ export class BottomPanel {
     this.range = { start: 0, end: options.info.duration };
     this.threadId = options.info.defaultThreadId;
     this.rangeLabel = h('span', { className: styles.rangeLabel, 'data-testid': 'panel-range' });
-    const tabBar = h('div', { className: styles.tabs, role: 'tablist' });
+    const uid = Math.random().toString(36).slice(2);
+    const tabList = h('div', {
+      className: styles.tabList,
+      role: 'tablist',
+      'aria-label': 'Details of the selection',
+    });
     for (const [id, label] of tabs) {
       const button = h(
         'button',
         {
           className: styles.tab,
           role: 'tab',
+          id: `tab-${id}-${uid}`,
+          'aria-controls': `panel-${uid}`,
           'aria-selected': String(id === this.tab),
+          tabindex: id === this.tab ? 0 : -1,
           'data-testid': `tab-${id}`,
           onClick: () => this.setTab(id),
         },
         label,
       );
       this.tabButtons.set(id, button);
-      tabBar.append(button);
+      tabList.append(button);
     }
-    tabBar.append(this.rangeLabel);
+    // arrow keys move between tabs (WAI-ARIA tabs pattern)
+    tabList.addEventListener('keydown', e => {
+      const ids = tabs.map(t => t[0]);
+      const i = ids.indexOf(this.tab);
+      const next =
+        e.key === 'ArrowRight'
+          ? ids[(i + 1) % ids.length]
+          : e.key === 'ArrowLeft'
+          ? ids[(i + ids.length - 1) % ids.length]
+          : e.key === 'Home'
+          ? ids[0]
+          : e.key === 'End'
+          ? ids[ids.length - 1]
+          : undefined;
+      if (next) {
+        e.preventDefault();
+        this.setTab(next);
+        this.tabButtons.get(next)?.focus();
+      }
+    });
+    const tabBar = h('div', { className: styles.tabs }, tabList, this.rangeLabel);
     this.body = h('div', {
       className: styles.panelBody,
       role: 'tabpanel',
+      id: `panel-${uid}`,
+      tabindex: 0,
       'data-testid': 'panel-body',
     });
+    this.body.setAttribute('aria-labelledby', `tab-${this.tab}-${uid}`);
+    this.panelUid = uid;
     this.element = h(
       'section',
       { className: styles.panel, 'data-testid': 'bottom-panel' },
@@ -100,7 +134,11 @@ export class BottomPanel {
 
   public setTab(tab: PanelTab) {
     this.tab = tab;
-    this.tabButtons.forEach((b, id) => b.setAttribute('aria-selected', String(id === tab)));
+    this.tabButtons.forEach((b, id) => {
+      b.setAttribute('aria-selected', String(id === tab));
+      b.tabIndex = id === tab ? 0 : -1;
+    });
+    this.body.setAttribute('aria-labelledby', `tab-${tab}-${this.panelUid}`);
     this.options.onTab(tab);
     this.refresh(0);
   }
@@ -130,6 +168,8 @@ export class BottomPanel {
 
   public dispose() {
     clearTimeout(this.timer);
+    this.token++;
+    this.unmountTrees(this.body.children);
   }
 
   private effectiveRange(): IRange {
@@ -164,15 +204,19 @@ export class BottomPanel {
       if (this.tab === 'summary') {
         content = await this.renderSummary(range);
       } else {
-        content = await this.renderTree(range, this.tab === 'bottomUp');
+        content = await this.renderTree(range, this.tab === 'bottomUp', token);
       }
-      if (token === this.token) {
+      if (token !== this.token) {
+        this.unmountTrees(content);
+      } else {
         this.body.classList.toggle(styles.panelBodyColumns, this.tab === 'summary');
+        this.unmountTrees(this.body.children);
         this.body.replaceChildren(...content);
         this.body.scrollTop = 0;
       }
     } catch (e) {
       if (token === this.token) {
+        this.unmountTrees(this.body.children);
         this.body.replaceChildren(
           h('div', { className: styles.empty }, String((e as Error).message ?? e)),
         );
@@ -225,7 +269,11 @@ export class BottomPanel {
       return [
         h(
           'div',
-          { className: `${styles.details} ${styles.column}`, 'data-testid': 'selection-details' },
+          {
+            className: `${styles.details} ${styles.column}`,
+            'data-testid': 'selection-details',
+            ...scrollRegion('Selection details'),
+          },
           h('div', { className: styles.detailsTitle }, m.name),
           this.grid(rows),
         ),
@@ -287,7 +335,11 @@ export class BottomPanel {
     return [
       h(
         'div',
-        { className: `${styles.details} ${styles.column}`, 'data-testid': 'selection-details' },
+        {
+          className: `${styles.details} ${styles.column}`,
+          'data-testid': 'selection-details',
+          ...scrollRegion('Selection details'),
+        },
         h(
           'div',
           { className: styles.detailsTitle },
@@ -469,10 +521,15 @@ export class BottomPanel {
     );
 
     return [
-      h('div', { className: styles.donutWrap }, svg as unknown as HTMLElement, legend),
       h(
         'div',
-        { className: styles.column },
+        { className: styles.donutWrap, ...scrollRegion('Time by category') },
+        svg as unknown as HTMLElement,
+        legend,
+      ),
+      h(
+        'div',
+        { className: styles.column, ...scrollRegion('Top events by self time') },
         summary.topEvents.length
           ? top
           : h('span', { className: styles.muted }, 'No events in this range'),
@@ -483,8 +540,9 @@ export class BottomPanel {
   // -------------------------------------------------------------------------
   // Trees
 
-  private async renderTree(range: IRange, bottomUp: boolean): Promise<HTMLElement[]> {
-    const thread = this.options.info.threads.find(t => t.id === this.threadId);
+  private async renderTree(range: IRange, bottomUp: boolean, token: number) {
+    const threadId = this.threadId;
+    const thread = this.options.info.threads.find(t => t.id === threadId);
     if (!thread?.hasSamples) {
       return [
         h(
@@ -494,114 +552,39 @@ export class BottomPanel {
         ),
       ];
     }
-    const { calls } = this.options;
-    const info = await calls.selectRange(this.threadId, range.start, range.end);
-    const sel = { threadId: this.threadId, start: range.start, end: range.end };
-    const view = bottomUp ? TreeView.BottomUp : TreeView.TopDown;
-    const sort = bottomUp ? SortBy.Self : SortBy.Total;
-    const roots = await calls.children(view, -1, sort, TREE_LIMIT);
-    if (!roots.rows.length) {
-      return [
-        h(
-          'div',
-          { className: styles.empty, 'data-testid': 'tree-empty' },
+    const info = await this.options.calls.selectRange(threadId, range.start, range.end);
+    // the shared tree table, querying the call tree just selected for this client
+    const host = h('div', { 'data-tree-host': '' });
+    host.style.cssText =
+      'display:flex;flex-direction:column;height:calc(100% + 12px);margin:-6px -10px';
+    renderPreact(
+      preactH(CallTreeView, {
+        client: this.options.client,
+        info,
+        kind: 'cpuprofile',
+        view: bottomUp ? TreeView.BottomUp : TreeView.TopDown,
+        valueWidth: '130px',
+        testId: bottomUp ? 'bottom-up' : 'call-tree',
+        // stop loading rows once another range or thread is selected
+        isCurrent: () => token === this.token,
+        onOpen: (locationId, toSide) => this.options.onOpen(threadId, locationId, toSide),
+        empty: preactH(
+          'span',
+          { 'data-testid': 'tree-empty' } as JSX.HTMLAttributes<HTMLSpanElement>,
           'No samples in this range.',
         ),
-      ];
-    }
-
-    const tbody = h('tbody', {});
-    const table = h(
-      'table',
-      { className: styles.tree, 'data-testid': bottomUp ? 'bottom-up' : 'call-tree' },
-      h(
-        'thead',
-        {},
-        h(
-          'tr',
-          {},
-          h('th', { className: styles.num }, 'Self time'),
-          h('th', {}),
-          h('th', { className: styles.num }, 'Total time'),
-          h('th', {}),
-          h('th', {}, 'Function'),
-        ),
-      ),
-      tbody,
+      }),
+      host,
     );
-
-    for (const row of roots.rows) {
-      tbody.append(this.treeRow(info, row, 0, sel, view, sort));
-    }
-    return [table];
+    return [host];
   }
 
-  private treeRow(
-    info: ICallTreeInfo,
-    row: ITreeRow,
-    depth: number,
-    sel: { threadId: number; start: number; end: number },
-    view: TreeView,
-    sort: SortBy,
-  ): HTMLElement {
-    const loc = getLocationLabel(info.locations, row.locationId);
-    const twisty = h('span', { className: styles.twisty }, row.childCount ? '▸' : '');
-    let expanded = false;
-    const tr = h(
-      'tr',
-      { 'data-testid': 'tree-row', 'data-depth': depth, 'aria-level': depth + 1 },
-      h('td', { className: styles.num }, ms(row.selfValue)),
-      h('td', { className: styles.pct }, formatPercent(row.selfValue, info.total)),
-      h('td', { className: styles.num }, ms(row.totalValue)),
-      h('td', { className: styles.pct }, formatPercent(row.totalValue, info.total)),
-      h(
-        'td',
-        { style: `padding-left:${depth * 14}px` },
-        twisty,
-        h('span', { 'data-testid': 'tree-name' }, getFunctionName(info.locations, row.locationId)),
-        loc
-          ? h(
-              'a',
-              {
-                className: `${styles.link} ${styles.fnLoc}`,
-                href: '#',
-                title: `Open ${loc.full}`,
-                onClick: (e: MouseEvent) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  this.options.onOpen(sel.threadId, row.locationId, e.altKey);
-                },
-              },
-              loc.short,
-            )
-          : null,
-      ),
-    );
-    const toggle = async () => {
-      if (!row.childCount) {
-        return;
+  /** Unmounts tree tables among the elements. */
+  private unmountTrees(elements: ArrayLike<Element>) {
+    for (const el of Array.from(elements)) {
+      if (el instanceof HTMLElement && el.dataset.treeHost !== undefined) {
+        renderPreact(null, el);
       }
-      if (expanded) {
-        // remove all descendants, including expanded grandchildren
-        let next = tr.nextElementSibling as HTMLElement | null;
-        while (next && Number(next.dataset.depth) > depth) {
-          const after = next.nextElementSibling as HTMLElement | null;
-          next.remove();
-          next = after;
-        }
-        expanded = false;
-        twisty.textContent = '▸';
-        return;
-      }
-      expanded = true;
-      twisty.textContent = '▾';
-      const result = await this.options.calls.children(view, row.id, sort, TREE_LIMIT);
-      if (!expanded) {
-        return; // collapsed while loading
-      }
-      tr.after(...result.rows.map(child => this.treeRow(info, child, depth + 1, sel, view, sort)));
-    };
-    tr.addEventListener('click', () => toggle());
-    return tr;
+    }
   }
 }

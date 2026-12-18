@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { FlameMode, IFlameBoxes, IFlameQuery } from 'vscode-js-profile-core/src/model/protocol';
 import { buildRowStarts, createLayer, hitTest, navigate, NavDirection, rowRange } from './boxes';
 import { computeBoxColors, IFlameTheme } from './colors';
+import { placePopover, zoomState } from './controls';
 import { FlameData } from './flameData';
 import { formatPercent, formatTick, formatValue, getTicks, niceStep } from './ticks';
 import {
@@ -76,6 +77,33 @@ describe('viewport', () => {
     expect(isAdequate(q, { start: 45, end: 65 }, 1000, 100)).toBe(true);
     expect(isAdequate(q, { start: 25, end: 45 }, 1000, 100)).toBe(false); // not covered
     expect(isAdequate(q, { start: 50, end: 55 }, 1000, 100)).toBe(false); // too coarse
+  });
+});
+
+describe('controls', () => {
+  it('enables zoom in/out only when they would change the view', () => {
+    expect(zoomState(100, 100, 10)).toEqual({ canZoomIn: true, canZoomOut: false });
+    expect(zoomState(50, 100, 10)).toEqual({ canZoomIn: true, canZoomOut: true });
+    expect(zoomState(10, 100, 10)).toEqual({ canZoomIn: false, canZoomOut: true });
+  });
+
+  it('keeps popovers inside the viewport', () => {
+    const viewport = { width: 800, height: 600 };
+    const size = { width: 300, height: 200 };
+    // below the anchor
+    expect(placePopover({ left: 100, top: 10, bottom: 30 }, size, viewport)).toEqual({
+      left: 100,
+      top: 34,
+    });
+    // pushed left at the right edge
+    expect(placePopover({ left: 700, top: 10, bottom: 30 }, size, viewport).left).toBe(496);
+    // flipped above when there's no room below
+    expect(placePopover({ left: 0, top: 500, bottom: 520 }, size, viewport)).toEqual({
+      left: 4,
+      top: 296,
+    });
+    // pinned to the bottom when it fits neither below nor above
+    expect(placePopover({ left: 0, top: 100, bottom: 520 }, size, viewport).top).toBe(396);
   });
 });
 

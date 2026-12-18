@@ -41,16 +41,17 @@
 }
 
 .node.weak {
-  opacity: 0.55;
+  outline: 1px dashed currentColor;
+  outline-offset: -3px;
 }
 
 .node .edge {
-  opacity: 0.8;
+  font-style: italic;
 }
 
 .node .size {
-  opacity: 0.75;
-  margin-left: 4px;
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 .more {

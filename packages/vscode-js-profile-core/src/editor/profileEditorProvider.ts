@@ -79,5 +79,32 @@ export class ProfileEditorProvider implements vscode.CustomReadonlyEditorProvide
     });
 
     panel.onDidDispose(() => disposable.dispose());
+
+    if (this.options.kind === 'trace') {
+      // trace editors match any (gzipped) JSON; hand other files to VS Code
+      const off = document.model.onProgress(p => {
+        if (p.phase === 'error' && p.reason === 'notTrace') {
+          off();
+          reopenInDefaultEditor(document.uri, panel);
+        }
+      });
+      panel.onDidDispose(off);
+    }
   }
 }
+
+/** Replaces a custom editor with VS Code's default editor for the resource. */
+const reopenInDefaultEditor = async (uri: vscode.Uri, panel: vscode.WebviewPanel) => {
+  try {
+    await vscode.commands.executeCommand('vscode.openWith', uri, 'default', {
+      viewColumn: panel.viewColumn,
+      preserveFocus: !panel.active,
+    });
+  } finally {
+    try {
+      panel.dispose();
+    } catch {
+      // already closed
+    }
+  }
+};

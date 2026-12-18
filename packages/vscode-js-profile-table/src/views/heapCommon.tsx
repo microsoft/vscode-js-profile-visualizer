@@ -11,7 +11,7 @@ import {
   IHeapNodeRow,
   NodeType,
 } from 'vscode-js-profile-core/src/model/protocol';
-import { IColumn } from '../tree/TreeTable';
+import { IColumn } from 'vscode-js-profile-core/src/client/tree/TreeTable';
 import { commonStyles as styles, IconButton } from './common';
 
 export { formatDistance } from 'vscode-js-profile-core/src/client/format';

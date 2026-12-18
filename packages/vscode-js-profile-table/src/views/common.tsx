@@ -4,100 +4,21 @@
 
 import { ComponentChild, FunctionComponent, h } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { formatPercent, ratio } from 'vscode-js-profile-core/src/client/format';
+import {
+  cellStyles,
+  IconButton,
+  Segmented,
+  ValueCell,
+} from 'vscode-js-profile-core/src/client/tree/cells';
 import type { IVscodeHost } from 'vscode-js-profile-core/src/client/host';
 import { classes } from 'vscode-js-profile-core/src/client/util';
 import type { IModelClient, IModelLoadProgress } from 'vscode-js-profile-core/src/model/protocol';
-import styles from './common.css';
+import viewStyles from './common.css';
 
+/** Styles of the table views, including the shared cell styles. */
+const styles = { ...cellStyles, ...viewStyles };
 export { styles as commonStyles };
-
-/** Value with its share of the total as a number and a subtle bar (#93). */
-export const ValueCell: FunctionComponent<{
-  value: number;
-  total: number;
-  format: (v: number) => string;
-  /** Hide the percentage, e.g. when the total isn't known yet. */
-  noPercent?: boolean;
-  label?: string;
-}> = ({ value, total, format, noPercent, label }) => {
-  const text = format(value);
-  const pct = noPercent ? undefined : formatPercent(value, total);
-  return (
-    <div
-      className={classes(styles.cell, styles.value)}
-      data-value={value}
-      title={pct ? `${label ? `${label}: ` : ''}${text} (${pct} of total)` : text}
-    >
-      {!noPercent && (
-        <span className={styles.bar} style={{ width: `${ratio(value, total) * 100}%` }} />
-      )}
-      <span className={styles.num}>{text}</span>
-      {pct && <span className={styles.pct}>{pct}</span>}
-    </div>
-  );
-};
-
-/** Small icon button in rows and toolbars. */
-export const IconButton: FunctionComponent<{
-  icon: string;
-  label: string;
-  onClick: (e: MouseEvent) => void;
-  testId?: string;
-  className?: string;
-  tabIndex?: number;
-  pressed?: boolean;
-  disabled?: boolean;
-}> = ({ icon, label, onClick, testId, className, tabIndex, pressed, disabled }) => (
-  <button
-    type="button"
-    className={classes(styles.iconButton, className)}
-    title={label}
-    aria-label={label}
-    aria-pressed={pressed}
-    disabled={disabled}
-    data-testid={testId}
-    tabIndex={tabIndex}
-    onClick={e => {
-      e.stopPropagation();
-      onClick(e);
-    }}
-    // eslint-disable-next-line react/no-unknown-property -- preact event name
-    onDblClick={e => e.stopPropagation()}
-  >
-    <i className={`codicon codicon-${icon}`} />
-  </button>
-);
-
-/** Segmented control, e.g. to switch between bottom-up and top-down. */
-export const Segmented = <T extends string | number>({
-  options,
-  value,
-  onChange,
-  label,
-}: {
-  options: readonly { value: T; label: string; title?: string; testId?: string }[];
-  value: T;
-  onChange: (value: T) => void;
-  label: string;
-}) => (
-  <div className={styles.segmented} role="radiogroup" aria-label={label}>
-    {options.map(o => (
-      <button
-        key={String(o.value)}
-        type="button"
-        role="radio"
-        aria-checked={o.value === value}
-        title={o.title}
-        data-testid={o.testId}
-        className={styles.segment}
-        onClick={() => onChange(o.value)}
-      >
-        {o.label}
-      </button>
-    ))}
-  </div>
-);
+export { IconButton, Segmented, ValueCell };
 
 export const Toolbar: FunctionComponent = ({ children }) => (
   <div className={styles.toolbar} role="toolbar">
@@ -106,7 +27,11 @@ export const Toolbar: FunctionComponent = ({ children }) => (
 );
 
 export const StatusBar: FunctionComponent<{ error?: boolean }> = ({ children, error }) => (
-  <div className={classes(styles.statusBar, error && 'error')} data-testid="status" role="status">
+  <div
+    className={classes(styles.statusBar, error && 'error')}
+    data-testid="status"
+    role={error ? 'alert' : undefined}
+  >
     {children}
   </div>
 );
@@ -144,7 +69,10 @@ export const LoadError: FunctionComponent<{ progress: IModelLoadProgress }> = ({
   </span>
 );
 
-/** Horizontal split with a draggable sash; the bottom pane has a persisted height. */
+const MIN_PANE = 60;
+const MIN_TOP = 80;
+
+/** Horizontal split with a sash that can be dragged or moved with the arrow keys. */
 export const SplitPane: FunctionComponent<{
   top: ComponentChild;
   bottom?: ComponentChild;
@@ -152,6 +80,25 @@ export const SplitPane: FunctionComponent<{
 }> = ({ top, bottom, initialHeight = 220 }) => {
   const [height, setHeight] = useState(initialHeight);
   const container = useRef<HTMLDivElement>(null);
+  const maxHeight = () => Math.max(MIN_PANE, (container.current?.clientHeight ?? 400) - MIN_TOP);
+  const clamp = (h: number) => Math.max(MIN_PANE, Math.min(maxHeight(), h));
+  const onKeyDown = (e: KeyboardEvent) => {
+    const step = e.shiftKey ? 100 : 20;
+    const next =
+      e.key === 'ArrowUp'
+        ? height + step
+        : e.key === 'ArrowDown'
+        ? height - step
+        : e.key === 'Home'
+        ? maxHeight()
+        : e.key === 'End'
+        ? MIN_PANE
+        : undefined;
+    if (next !== undefined) {
+      e.preventDefault();
+      setHeight(clamp(next));
+    }
+  };
   const onPointerDown = (e: PointerEvent) => {
     const el = container.current;
     if (!el) {
@@ -161,8 +108,7 @@ export const SplitPane: FunctionComponent<{
     const target = e.target as HTMLElement;
     target.setPointerCapture(e.pointerId);
     const rect = el.getBoundingClientRect();
-    const move = (ev: PointerEvent) =>
-      setHeight(Math.max(60, Math.min(rect.height - 80, rect.bottom - ev.clientY)));
+    const move = (ev: PointerEvent) => setHeight(clamp(rect.bottom - ev.clientY));
     const up = () => {
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', up);
@@ -179,8 +125,16 @@ export const SplitPane: FunctionComponent<{
           className={styles.sash}
           // eslint-disable-next-line react/no-unknown-property -- preact event name
           onPointerDown={onPointerDown}
+          onKeyDown={onKeyDown}
           role="separator"
+          tabIndex={0}
+          title="Drag, or use the arrow keys, to resize the panel"
+          aria-label="Resize panel"
           aria-orientation="horizontal"
+          aria-valuemin={MIN_PANE}
+          aria-valuemax={Math.round(maxHeight())}
+          aria-valuenow={Math.round(height)}
+          data-testid="sash"
         />
       )}
       {bottom && (

@@ -16,6 +16,7 @@ import { hideShell } from 'vscode-js-profile-core/src/client/shell';
 import { ITraceInfo, QueryExpr, TraceCategory } from 'vscode-js-profile-core/src/model/protocol';
 import { schemaForKind } from 'vscode-js-profile-core/src/ql';
 import { readTheme } from '../flame/colors';
+import { createHelpButton, createZoomControls, IShortcutSection } from '../flame/controls';
 import { h, icon, loadError } from '../flame/dom';
 import flameStyles from '../flame/flame.css';
 import { IRange } from '../flame/viewport';
@@ -49,13 +50,37 @@ const writeState = (host: IVscodeHost, patch: IPersistedState) => {
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-const HELP = [
-  'Wheel or pinch: zoom · Drag: pan · Shift+wheel: pan horizontally · Alt+wheel: scroll vertically',
-  'W/S: zoom in/out · A/D: pan left/right · 0: reset zoom · Enter: zoom to the selection',
-  'Shift+drag: measure · Click: select · Double-click: zoom to an event · Ctrl/Cmd+click: open a JS frame',
-  'Overview: drag to zoom to a range, double-click to reset',
-  'Click a track header to expand or collapse it',
-].join('\n');
+const SHORTCUTS: IShortcutSection[] = [
+  {
+    title: 'Mouse',
+    items: [
+      ['Wheel or pinch', 'Zoom around the pointer'],
+      ['Drag', 'Pan'],
+      ['Shift+wheel', 'Pan horizontally'],
+      ['Alt+wheel', 'Scroll the tracks'],
+      ['Shift+drag', 'Measure a span'],
+      ['Click', 'Select an event; click a track header to expand or collapse it'],
+      ['Double-click', 'Zoom to an event'],
+      ['Ctrl/Cmd+click', 'Open the source of a JavaScript function'],
+      ['Drag the overview', 'Zoom to a range (double-click it to show everything)'],
+    ],
+  },
+  {
+    title: 'Keyboard (with the timeline focused)',
+    items: [
+      ['W / S, + / -', 'Zoom in / out'],
+      ['A / D', 'Pan'],
+      ['0', 'Show everything'],
+      ['↑ / ↓', 'Select the parent / a child event'],
+      ['← / →', 'Select the previous / next event'],
+      ['Enter', 'Zoom to the selection'],
+      ['Ctrl/Cmd+Enter', 'Open the source of a JavaScript function'],
+      ['Page Up / Page Down', 'Scroll the tracks'],
+      ['Escape', 'Clear the selection'],
+      ['Tab', 'Move to the track headers and the panel below'],
+    ],
+  },
+];
 
 const legendCategories = [
   TraceCategory.Loading,
@@ -141,6 +166,7 @@ export const mount: ViewMount = (container, client, host) => {
   const closeMenu = () => {
     menu?.remove();
     menu = undefined;
+    threadsButton.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', onOutside, true);
   };
   const onOutside = (e: Event) => {
@@ -154,7 +180,7 @@ export const mount: ViewMount = (container, client, host) => {
       className: flameStyles.iconButton,
       title: 'Show or hide threads',
       'aria-label': 'Threads',
-      'aria-haspopup': 'true',
+      'aria-expanded': 'false',
       'data-testid': 'threads-menu',
       onClick: () => {
         if (menu) {
@@ -167,12 +193,24 @@ export const mount: ViewMount = (container, client, host) => {
         const c = chart;
         menu = h(
           'div',
-          { className: styles.menu, role: 'menu', 'data-testid': 'threads-list' },
+          {
+            className: styles.menu,
+            role: 'group',
+            'aria-label': 'Visible threads',
+            'data-testid': 'threads-list',
+            onKeydown: (e: KeyboardEvent) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                closeMenu();
+                threadsButton.focus();
+              }
+            },
+          },
           ...sortThreads(info.threads, info.defaultThreadId).map(t => {
             const box = h('input', { type: 'checkbox', 'data-key': threadKey(t) });
             box.checked = !c.isHidden(t);
             box.addEventListener('change', () => c.setHidden(t, !box.checked));
-            return h('label', { role: 'menuitemcheckbox' }, box, t.label || t.name);
+            return h('label', {}, box, t.label || t.name);
           }),
         );
         const rect = threadsButton.getBoundingClientRect();
@@ -180,6 +218,8 @@ export const mount: ViewMount = (container, client, host) => {
         menu.style.left = `${rect.left - root.left}px`;
         menu.style.top = `${rect.bottom - root.top + 2}px`;
         view.append(menu);
+        threadsButton.setAttribute('aria-expanded', 'true');
+        menu.querySelector('input')?.focus();
         document.addEventListener('pointerdown', onOutside, true);
       },
     },
@@ -211,30 +251,23 @@ export const mount: ViewMount = (container, client, host) => {
   });
   themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
+  const zoom = createZoomControls({
+    zoomIn: () => chart?.zoomBy(0.7),
+    zoomOut: () => chart?.zoomBy(1 / 0.7),
+    reset: () => chart?.resetZoom(),
+  });
+  const help = createHelpButton(SHORTCUTS);
+
   const toolbar = h(
     'div',
     { className: flameStyles.toolbar },
     filterHost,
     threadsButton,
-    h(
-      'button',
-      {
-        className: flameStyles.iconButton,
-        title: 'Reset zoom (0)',
-        'aria-label': 'Reset zoom',
-        'data-testid': 'reset-zoom',
-        onClick: () => chart?.resetZoom(),
-      },
-      icon('screen-normal'),
-    ),
-    h(
-      'span',
-      { className: flameStyles.iconButton, title: HELP, 'aria-label': HELP, tabindex: 0 },
-      icon('info'),
-    ),
     status,
     h('span', { className: flameStyles.spacer }),
     legend,
+    zoom.element,
+    help.element,
     h(
       'button',
       {
@@ -353,6 +386,7 @@ export const mount: ViewMount = (container, client, host) => {
       },
       onOpen: open,
       onError: e => setStatus(errorText(e), true),
+      onZoomState: s => zoom.update(s),
     });
     overview.setView(chart.getView());
     panel.setRange(chart.getView());
@@ -404,6 +438,7 @@ export const mount: ViewMount = (container, client, host) => {
     dispose: () => {
       disposed = true;
       closeMenu();
+      help.dispose();
       themeObserver.disconnect();
       chart?.dispose();
       overview?.dispose();

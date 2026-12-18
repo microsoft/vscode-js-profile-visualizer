@@ -339,11 +339,19 @@ describe('profile visualizers in VS Code', () => {
   describe('performance traces', () => {
     const TRACE = 'chrome-page.json.gz';
     const TRACE_DEFAULT_NAME = 'Trace-20261217T102700.json.gz';
+    const PLAIN_TRACE = 'Trace-20261217T102800.json';
     const exists = async (uri: vscode.Uri) =>
       vscode.workspace.fs.stat(uri).then(
         () => true,
         () => false,
       );
+
+    /** Waits for the active tab to be of the given kind, returning its input. */
+    const activeInput = <T>(what: string, ctor: new (...args: never[]) => T) =>
+      waitFor(what, () => {
+        const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+        return input instanceof ctor && input;
+      });
 
     it('opens a trace in the timeline and table, parsing it once', async function () {
       const uri = file(TRACE);
@@ -353,7 +361,7 @@ describe('profile visualizers in VS Code', () => {
       await waitForRelease('trace', uri);
       const before = stats().started;
 
-      await openWith(uri, 'jsProfileVisualizer.trace.flame.any');
+      await openWith(uri, 'jsProfileVisualizer.trace.flame');
       await openWith(uri, 'jsProfileVisualizer.trace.table', vscode.ViewColumn.Beside);
 
       const e = await waitForModel('trace', uri);
@@ -364,39 +372,58 @@ describe('profile visualizers in VS Code', () => {
       assert.match((e.diagnostics ?? []).join('\n'), /decompressing with native gunzip/);
     });
 
-    it('opens Trace-*.json.gz in the timeline by default', async function () {
-      const uri = file(TRACE_DEFAULT_NAME);
-      if (!(await exists(uri))) {
-        this.skip();
-      }
-      await vscode.commands.executeCommand('vscode.open', uri);
-      const tab = await waitFor('the trace editor', () => {
-        const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
-        return input instanceof vscode.TabInputCustom && input;
+    for (const name of [TRACE, TRACE_DEFAULT_NAME, PLAIN_TRACE]) {
+      it(`opens ${name} in the table by default`, async function () {
+        const uri = file(name);
+        if (!(await exists(uri))) {
+          this.skip();
+        }
+        await vscode.commands.executeCommand('vscode.open', uri);
+        const tab = await activeInput('the trace editor', vscode.TabInputCustom);
+        assert.strictEqual(tab.viewType, 'jsProfileVisualizer.trace.table');
+        assert.strictEqual((await waitForModel('trace', uri)).phase, 'ready');
       });
-      assert.strictEqual(tab.viewType, 'jsProfileVisualizer.trace.flame');
-      assert.strictEqual((await waitForModel('trace', uri)).phase, 'ready');
-    });
+    }
 
     it('does not open other JSON files as traces by default', async () => {
       await vscode.commands.executeCommand('vscode.open', file('not-a-trace.json'));
-      const input = await waitFor(
-        'the editor',
-        () => vscode.window.tabGroups.activeTabGroup.activeTab?.input,
-      );
-      assert.ok(input instanceof vscode.TabInputText, 'expected the text editor');
+      await activeInput('the text editor', vscode.TabInputText);
     });
 
-    it('shows "not a performance trace" for other JSON files', async () => {
-      const uri = file('not-a-trace.json');
-      await vscode.commands.executeCommand('jsProfileVisualizer.trace.open', uri);
-      const e = await waitForModel('trace', uri);
-      assert.strictEqual(e.phase, 'error');
-      assert.match(e.error ?? '', /not a performance trace/);
-      assert.ok(vscode.window.tabGroups.activeTabGroup.activeTab, 'editor should stay open');
-    });
+    for (const [name, open] of [
+      ['not-a-trace.json.gz', 'by default'],
+      ['not-a-trace.json', 'with "Open as Browser Performance Trace"'],
+    ] as const) {
+      it(`hands ${name} opened ${open} to the default editor`, async () => {
+        const uri = file(name);
+        if (open === 'by default') {
+          await vscode.commands.executeCommand('vscode.open', uri);
+        } else {
+          await vscode.commands.executeCommand('jsProfileVisualizer.trace.open', uri);
+        }
+        const e = await waitForModel('trace', uri);
+        assert.match(e.error ?? '', /not a performance trace/);
+
+        // the trace editor is replaced by VS Code's default editor
+        await activeInput('the default editor', vscode.TabInputText);
+        await waitFor('the trace editor to close', () =>
+          vscode.window.tabGroups.all.every(g =>
+            g.tabs.every(t => !(t.input instanceof vscode.TabInputCustom)),
+          ),
+        );
+      });
+    }
   });
 
+  it('opens gzipped profiles like uncompressed ones', async () => {
+    const uri = file('small.cpuprofile.gz');
+    await vscode.commands.executeCommand('vscode.open', uri);
+    const e = await waitForModel('cpuprofile', uri);
+    assert.strictEqual(e.phase, 'ready', e.error);
+    const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+    assert.ok(input instanceof vscode.TabInputCustom);
+    assert.strictEqual(input.viewType, viewType('cpuprofile', 'table'));
+  });
   describe('virtual file systems', () => {
     const fs = new MemFs();
     let registration: vscode.Disposable;

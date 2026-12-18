@@ -4,7 +4,7 @@
 
 import { ComponentChild, h, VNode } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { classes } from 'vscode-js-profile-core/src/client/util';
+import { classes } from '../util';
 import { FlatRow, IItemRow, IStatusRow } from './lazyTree';
 import styles from './treeTable.css';
 
@@ -37,7 +37,8 @@ export interface ITreeTableProps<T> {
   onLoadMore: (parentKey: string) => void;
   /** Enter or double click on a row. */
   onActivate?: (row: IItemRow<T>, event: KeyboardEvent | MouseEvent) => void;
-  onContextMenu?: (row: IItemRow<T>, event: MouseEvent) => void;
+  /** Context menu: right click, the context menu key or Shift+F10. */
+  onContextMenu?: (row: IItemRow<T>, event: MouseEvent | KeyboardEvent) => void;
   /** Renders a row's cells. `twistie` must be placed in the tree column. */
   renderCells: (row: IItemRow<T>, twistie: VNode) => ComponentChild;
   rowClass?: (row: IItemRow<T>) => string | undefined;
@@ -206,6 +207,14 @@ export const TreeTable = <T,>(props: ITreeTableProps<T>) => {
           onToggle(row.key, !row.expanded);
         }
         break;
+      case 'ContextMenu':
+      case 'F10':
+        if (!onContextMenu || (e.key === 'F10' && !e.shiftKey)) {
+          handled = false;
+        } else {
+          onContextMenu(row, e);
+        }
+        break;
       case 'Enter':
         if (onActivate) {
           onActivate(row, e);
@@ -350,8 +359,10 @@ export const TreeTable = <T,>(props: ITreeTableProps<T>) => {
                   className={`codicon codicon-arrow-${
                     props.sortDirection === 'ascending' ? 'up' : 'down'
                   } ${styles.sortIcon}`}
+                  aria-hidden="true"
                 />
               )}
+              {sorted && <span className={styles.srOnly}>, sorted {props.sortDirection}</span>}
             </span>
           );
           return (
@@ -359,13 +370,14 @@ export const TreeTable = <T,>(props: ITreeTableProps<T>) => {
               key={c.id}
               className={classes(styles.headerCell, c.align === 'right' && styles.right)}
               title={c.title}
-              aria-sort={sorted ? props.sortDirection : undefined}
+              data-sort={sorted ? props.sortDirection : undefined}
             >
               {c.sortable && props.onSort ? (
                 <button
                   type="button"
                   className={styles.sortButton}
                   data-testid={`sort-${c.id}`}
+                  title={`Sort by ${c.label}`}
                   aria-pressed={sorted}
                   onClick={() => props.onSort?.(c.id)}
                 >

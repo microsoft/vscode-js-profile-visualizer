@@ -20,8 +20,8 @@ import {
   useModelProgress,
 } from './common';
 
-/** Opened by the table's flame button; matches any trace file name. */
-const TIMELINE_VIEW_TYPE = 'jsProfileVisualizer.trace.flame.any';
+/** Opened by the table's flame button. */
+const TIMELINE_VIEW_TYPE = 'jsProfileVisualizer.trace.flame';
 
 /** Thread to show first: the remembered one, the default, or the busiest with samples. */
 const initialThread = (info: ITraceInfo, saved: number | undefined) => {
@@ -35,26 +35,47 @@ const initialThread = (info: ITraceInfo, saved: number | undefined) => {
   return sampled.reduce((a, b) => (b.busyTime > a.busyTime ? b : a)).id;
 };
 
+const THREAD_PICKER_ID = 'trace-thread-picker';
+
+/**
+ * Native select (so it's keyboard accessible: Tab to focus, arrows/typing to
+ * change the thread), with a visible label. The table remounts when the
+ * thread changes, so `autoFocus` restores focus to the new picker when the
+ * change was made from it.
+ */
 const ThreadPicker: FunctionComponent<{
   info: ITraceInfo;
   value: number | undefined;
-  onChange: (threadId: number) => void;
-}> = ({ info, value, onChange }) => (
-  <select
-    className={styles.select}
-    aria-label="Thread"
-    title="Thread whose CPU samples are shown"
-    data-testid="thread-picker"
-    value={value === undefined ? '' : String(value)}
-    onChange={e => onChange(Number((e.target as HTMLSelectElement).value))}
-  >
-    {info.threads.map(t => (
-      <option key={t.id} value={String(t.id)} disabled={!t.hasSamples}>
-        {t.hasSamples ? t.label : `${t.label} (no samples)`}
-      </option>
-    ))}
-  </select>
-);
+  onChange: (threadId: number, fromPicker: boolean) => void;
+  autoFocus?: boolean;
+}> = ({ info, value, onChange, autoFocus }) => {
+  const ref = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (autoFocus) {
+      ref.current?.focus();
+    }
+  }, []);
+  return (
+    <span className={styles.labeled}>
+      <label htmlFor={THREAD_PICKER_ID}>Thread:</label>
+      <select
+        ref={ref}
+        id={THREAD_PICKER_ID}
+        className={styles.select}
+        title="The thread whose CPU samples are shown"
+        data-testid="thread-picker"
+        value={value === undefined ? '' : String(value)}
+        onChange={e => onChange(Number((e.target as HTMLSelectElement).value), true)}
+      >
+        {info.threads.map(t => (
+          <option key={t.id} value={String(t.id)} disabled={!t.hasSamples}>
+            {t.hasSamples ? t.label : `${t.label} (no samples)`}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+};
 
 /**
  * Call tree table of one thread of a performance trace. The thread's CPU
@@ -75,8 +96,11 @@ const TraceTableApp: FunctionComponent<{
   const [selected, setSelected] = useState<number | undefined>();
   const [error, setError] = useState<string | undefined>();
   const seq = useRef(0);
+  /** Whether the last thread change came from the picker, so focus goes back to it. */
+  const [refocus, setRefocus] = useState(false);
 
-  const select = (id: number) => {
+  const select = (id: number, fromPicker = false) => {
+    setRefocus(fromPicker);
     const mine = ++seq.current;
     setThreadId(id);
     store.set({ threadId: id });
@@ -98,7 +122,9 @@ const TraceTableApp: FunctionComponent<{
     );
   }, []);
 
-  const picker = info && <ThreadPicker info={info} value={threadId} onChange={select} />;
+  const picker = info && (
+    <ThreadPicker info={info} value={threadId} onChange={select} autoFocus={refocus} />
+  );
 
   if (info && selected !== undefined && !error) {
     return (

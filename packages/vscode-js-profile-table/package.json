@@ -33,37 +33,46 @@
     "customEditors": [
       {
         "viewType": "jsProfileVisualizer.cpuprofile.table",
-        "displayName": "CPU Profile Table Visualizer",
+        "displayName": "CPU Profile",
         "priority": "default",
         "selector": [
           {
             "filenamePattern": "*.cpuprofile"
+          },
+          {
+            "filenamePattern": "*.cpuprofile.gz"
           }
         ]
       },
       {
         "viewType": "jsProfileVisualizer.heapprofile.table",
-        "displayName": "Heap Profile Table Visualizer",
+        "displayName": "Heap Profile",
         "priority": "default",
         "selector": [
           {
             "filenamePattern": "*.heapprofile"
+          },
+          {
+            "filenamePattern": "*.heapprofile.gz"
           }
         ]
       },
       {
         "viewType": "jsProfileVisualizer.heapsnapshot.table",
-        "displayName": "Heap Snapshot Table Visualizer",
+        "displayName": "Heap Snapshot",
         "priority": "default",
         "selector": [
           {
             "filenamePattern": "*.heapsnapshot"
+          },
+          {
+            "filenamePattern": "*.heapsnapshot.gz"
           }
         ]
       },
       {
         "viewType": "jsProfileVisualizer.trace.table",
-        "displayName": "Performance Trace Call Tree Table",
+        "displayName": "Browser Performance Trace",
         "priority": "option",
         "selector": [
           {
@@ -82,6 +91,10 @@
       {
         "command": "extension.jsProfileVisualizer.table.clearCodeLenses",
         "title": "Clear Profile Code Lenses"
+      },
+      {
+        "command": "jsProfileVisualizer.trace.open",
+        "title": "Open as Browser Performance Trace"
       }
     ],
     "menus": {
@@ -89,8 +102,35 @@
         {
           "command": "extension.jsProfileVisualizer.table.clearCodeLenses",
           "when": "jsProfileVisualizer.hasCodeLenses == true"
+        },
+        {
+          "command": "jsProfileVisualizer.trace.open",
+          "when": "resourceScheme && resourceFilename =~ /\\.json(\\.gz)?$/i"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "jsProfileVisualizer.trace.open",
+          "when": "resourceFilename =~ /\\.json(\\.gz)?$/i",
+          "group": "navigation@20"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "jsProfileVisualizer.trace.open",
+          "when": "resourceFilename =~ /\\.json(\\.gz)?$/i",
+          "group": "1_open@20"
         }
       ]
+    },
+    "configurationDefaults": {
+      "workbench.editorAssociations": {
+        "Trace-*.json": "jsProfileVisualizer.trace.table",
+        "Trace-*.json.gz": "jsProfileVisualizer.trace.table",
+        "*.trace.json": "jsProfileVisualizer.trace.table",
+        "*.trace.json.gz": "jsProfileVisualizer.trace.table",
+        "*.json.gz": "jsProfileVisualizer.trace.table"
+      }
     }
   },
   "bugs": {

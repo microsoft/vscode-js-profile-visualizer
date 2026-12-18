@@ -72,7 +72,9 @@ export class Overview {
     this.element = document.createElement('div');
     this.element.className = styles.overview;
     this.element.dataset.testid = 'timeline-overview';
-    this.element.title = 'Drag to zoom to a range, double-click to reset';
+    this.element.title = 'Drag to zoom to a range, double-click to show everything';
+    this.element.setAttribute('role', 'img');
+    this.describe();
     this.canvas = document.createElement('canvas');
     this.element.append(this.canvas);
     this.ctx = this.canvas.getContext('2d')!;
@@ -116,9 +118,23 @@ export class Overview {
     this.draw();
   }
 
+  /** The accessible description: what the strip shows, and its mouse gestures. */
+  private describe() {
+    const { info, threadId } = this.options;
+    const thread = info.threads.find(t => t.id === threadId);
+    this.element.setAttribute(
+      'aria-label',
+      `Overview: activity by category over the whole trace on ${
+        thread ? thread.label || thread.name : 'the selected thread'
+      }, with page markers and long tasks. Drag across it to zoom to a range, double-click it to show everything; ` +
+        'the zoom buttons and the timeline keys do the same from the keyboard.',
+    );
+  }
+
   public setThread(threadId: number) {
     if (threadId !== this.options.threadId) {
       this.options.threadId = threadId;
+      this.describe();
       this.fetch();
     }
   }

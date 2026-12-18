@@ -20,15 +20,6 @@ import { RealtimeWebviewProvider } from './realtimeWebviewProvider';
 
 const RETAINERS_VIEW_TYPE = 'jsProfileVisualizer.heapsnapshot.flame';
 const TRACE_VIEW_TYPE = 'jsProfileVisualizer.trace.flame';
-const TRACE_ANY_VIEW_TYPE = 'jsProfileVisualizer.trace.flame.any';
-
-/** URI of the active editor, whether a text or custom editor. */
-const activeResource = () => {
-  const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
-  return input instanceof vscode.TabInputText || input instanceof vscode.TabInputCustom
-    ? input.uri
-    : vscode.window.activeTextEditor?.document.uri;
-};
 
 /** Arguments of the retainers panel; the webview saves them in its state so it can be restored. */
 interface IRetainersPanelState {
@@ -96,23 +87,12 @@ export function activate(context: vscode.ExtensionContext) {
       { retainContextWhenHidden: true },
     ),
 
-    // performance traces: the default editor for Trace-*.json and friends, and
-    // an option for any JSON file ("Reopen Editor With…"/"Open as Performance Trace")
-    ...[TRACE_VIEW_TYPE, TRACE_ANY_VIEW_TYPE].map(viewType =>
-      ProfileEditorProvider.register(
-        { kind: 'trace', viewType, bundle: 'trace-client', extensionUri },
-        { retainContextWhenHidden: true },
-      ),
+    // the timeline of performance traces; an option for any JSON file (the
+    // table extension's call tree is the default for trace-like names)
+    ProfileEditorProvider.register(
+      { kind: 'trace', viewType: TRACE_VIEW_TYPE, bundle: 'trace-client', extensionUri },
+      { retainContextWhenHidden: true },
     ),
-
-    vscode.commands.registerCommand('jsProfileVisualizer.trace.open', (uri?: vscode.Uri) => {
-      const target = uri instanceof vscode.Uri ? uri : activeResource();
-      if (!target) {
-        vscode.window.showErrorMessage(vscode.l10n.t('Open a JSON file to view it as a trace.'));
-        return;
-      }
-      return vscode.commands.executeCommand('vscode.openWith', target, TRACE_ANY_VIEW_TYPE);
-    }),
 
     vscode.commands.registerCommand(
       'jsProfileVisualizer.heapsnapshot.flame.show',
