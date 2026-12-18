@@ -4,6 +4,7 @@
 
 import { JSX, h as preactH, render as renderPreact } from 'preact';
 import { getFunctionName, getLocationLabel } from 'vscode-js-profile-core/src/client/locations';
+import { uniqueDomId } from 'vscode-js-profile-core/src/client/ids';
 import { CallTreeView } from 'vscode-js-profile-core/src/client/tree/callTreeTable';
 import {
   IModelClient,
@@ -70,7 +71,7 @@ export class BottomPanel {
     this.range = { start: 0, end: options.info.duration };
     this.threadId = options.info.defaultThreadId;
     this.rangeLabel = h('span', { className: styles.rangeLabel, 'data-testid': 'panel-range' });
-    const uid = Math.random().toString(36).slice(2);
+    const uid = uniqueDomId('panel');
     const tabList = h('div', {
       className: styles.tabList,
       role: 'tablist',

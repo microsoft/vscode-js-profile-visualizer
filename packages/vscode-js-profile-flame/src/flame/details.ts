@@ -8,6 +8,7 @@ import {
   ILocationLabel,
 } from 'vscode-js-profile-core/src/client/locations';
 import type { ICallTreeInfo } from 'vscode-js-profile-core/src/model/protocol';
+import { uniqueDomId } from 'vscode-js-profile-core/src/client/ids';
 import { baseClass, classSwatch, colorClassNames, getColorClasses, readTheme } from './colors';
 import { h, icon } from './dom';
 import styles from './flame.css';
@@ -34,7 +35,7 @@ export class DetailsPanel {
   public readonly element: HTMLElement;
   private readonly classes: Uint8Array;
   private shownBoxId?: number;
-  private readonly stackTitleId = `flame-stack-${Math.random().toString(36).slice(2)}`;
+  private readonly stackTitleId = uniqueDomId('flame-stack');
 
   constructor(private readonly options: IDetailsPanelOptions) {
     this.classes = getColorClasses(options.info.locations);

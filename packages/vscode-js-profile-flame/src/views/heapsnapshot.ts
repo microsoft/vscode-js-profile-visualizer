@@ -4,6 +4,7 @@
 
 import { ViewMount } from 'vscode-js-profile-core/src/client/host';
 import { formatDistance } from 'vscode-js-profile-core/src/client/format';
+import { uniqueDomId } from 'vscode-js-profile-core/src/client/ids';
 import { hideShell } from 'vscode-js-profile-core/src/client/shell';
 import {
   EdgeType,
@@ -215,7 +216,7 @@ export const mount: ViewMount = (container, client, host, config) => {
   const details = h('section', { className: styles.details, 'data-testid': 'details' });
   details.hidden = true;
   const live = createLiveRegion();
-  const idPrefix = `retainer-${Math.random().toString(36).slice(2)}`;
+  const idPrefix = uniqueDomId('retainer');
   const view = h('div', { className: styles.view }, toolbar, icicle, details, live.element);
   container.replaceChildren(view);
 

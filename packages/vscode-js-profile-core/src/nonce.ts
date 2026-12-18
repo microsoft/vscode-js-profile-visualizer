@@ -2,16 +2,9 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+import { randomHex } from './client/ids';
 
-export function makeNonce(length = 32) {
-  let str = '';
-  for (let i = 0; i < length; i++) {
-    str += chars[Math.floor(Math.random() * chars.length)];
-  }
-
-  return str;
-}
+export const makeNonce = () => randomHex(16);
 
 /**
  * Content security policy for our webviews: scripts only with the nonce;
