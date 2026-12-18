@@ -8,6 +8,7 @@ import {
   ILocationLabel,
 } from 'vscode-js-profile-core/src/client/locations';
 import type { ICallTreeInfo } from 'vscode-js-profile-core/src/model/protocol';
+import { uniqueDomId } from 'vscode-js-profile-core/src/client/ids';
 import { baseClass, classSwatch, colorClassNames, getColorClasses, readTheme } from './colors';
 import { h, icon } from './dom';
 import styles from './flame.css';
@@ -34,6 +35,7 @@ export class DetailsPanel {
   public readonly element: HTMLElement;
   private readonly classes: Uint8Array;
   private shownBoxId?: number;
+  private readonly stackTitleId = uniqueDomId('flame-stack');
 
   constructor(private readonly options: IDetailsPanelOptions) {
     this.classes = getColorClasses(options.info.locations);
@@ -157,34 +159,38 @@ export class DetailsPanel {
       const current = frame.boxId === details.boxId;
       const frameWhere = getLocationLabel(locations, frame.locationId);
       const fcls = this.classes[frame.locationId];
+      const name = getFunctionName(locations, frame.locationId);
+      // the row selects the frame; the separate file button opens it (#97)
       return h(
         'li',
         {
           className: styles.frame,
-          role: 'button',
-          tabindex: 0,
           'aria-current': current ? 'true' : undefined,
-          title: `Select ${getFunctionName(locations, frame.locationId)} in the chart`,
           'data-testid': 'stack-frame',
-          onClick: () => this.options.onSelectFrame(frame.boxId),
-          onKeydown: (e: KeyboardEvent) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              this.options.onSelectFrame(frame.boxId);
-            }
-          },
         },
-        h('span', { className: styles.frameIndex }, i),
-        h('span', { className: styles.swatch, style: `background:${classSwatch(theme, fcls)}` }),
-        h('span', { className: styles.frameName }, getFunctionName(locations, frame.locationId)),
-        h('span', { className: styles.frameLoc, title: frameWhere?.full }, frameWhere?.short ?? ''),
+        h(
+          'button',
+          {
+            className: styles.frameSelect,
+            title: `Select ${name} in the chart`,
+            onClick: () => this.options.onSelectFrame(frame.boxId),
+          },
+          h('span', { className: styles.frameIndex }, i),
+          h('span', { className: styles.swatch, style: `background:${classSwatch(theme, fcls)}` }),
+          h('span', { className: styles.frameName }, name),
+          h(
+            'span',
+            { className: styles.frameLoc, title: frameWhere?.full },
+            frameWhere?.short ?? '',
+          ),
+        ),
         frameWhere
           ? h(
               'button',
               {
                 className: styles.iconButton,
                 title: 'Open file (Alt+click to open to the side)',
-                'aria-label': 'Open file',
+                'aria-label': `Open ${frameWhere.short}`,
                 'data-testid': 'stack-frame-open',
                 onClick: (e: MouseEvent) => {
                   e.stopPropagation();
@@ -197,16 +203,17 @@ export class DetailsPanel {
       );
     });
 
-    const list = h('ol', { className: styles.stack, 'data-testid': 'stack-list' }, ...frames);
+    const list = h(
+      'ol',
+      {
+        className: styles.stack,
+        'data-testid': 'stack-list',
+        'aria-labelledby': this.stackTitleId,
+      },
+      ...frames,
+    );
     const stack = details.stack.length
-      ? [
-          h(
-            'div',
-            { className: styles.stackTitle },
-            `Stack · ${details.stack.length} frames · click a frame to select it`,
-          ),
-          list,
-        ]
+      ? [h('div', { className: styles.stackTitle, id: this.stackTitleId }, 'Stack'), list]
       : [];
 
     const previousList = this.element.querySelector<HTMLElement>(`.${styles.stack}`);

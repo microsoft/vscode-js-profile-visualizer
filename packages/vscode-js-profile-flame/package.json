@@ -37,21 +37,43 @@
     "customEditors": [
       {
         "viewType": "jsProfileVisualizer.cpuprofile.flame",
-        "displayName": "CPU Profile Flame Graph Visualizer",
+        "displayName": "CPU Profile (Flame Chart)",
         "priority": "option",
         "selector": [
           {
             "filenamePattern": "*.cpuprofile"
+          },
+          {
+            "filenamePattern": "*.cpuprofile.gz"
           }
         ]
       },
       {
         "viewType": "jsProfileVisualizer.heapprofile.flame",
-        "displayName": "Heap Profile Flame Graph Visualizer",
+        "displayName": "Heap Profile (Flame Chart)",
         "priority": "option",
         "selector": [
           {
             "filenamePattern": "*.heapprofile"
+          },
+          {
+            "filenamePattern": "*.heapprofile.gz"
+          }
+        ]
+      },
+      {
+        "viewType": "jsProfileVisualizer.trace.flame",
+        "displayName": "Browser Performance Trace (Timeline)",
+        "priority": "option",
+        "selector": [
+          {
+            "filenamePattern": "*.json"
+          },
+          {
+            "filenamePattern": "*.json.gz"
+          },
+          {
+            "filenamePattern": "node_trace.*.log"
           }
         ]
       }
@@ -104,19 +126,19 @@
       {
         "command": "vscode-js-profile-flame.setRealtimeCharts",
         "category": "Debug",
-        "title": "Toggle Visible Realtime Performance Charts",
+        "title": "Choose Realtime Performance Charts",
         "icon": "$(gear)"
       },
       {
         "command": "vscode-js-profile-flame.collapseCharts",
         "category": "Debug",
-        "title": "Collapse to Realtime Metrics Single Chart",
+        "title": "Combine Realtime Performance Charts",
         "icon": "$(collapse-all)"
       },
       {
         "command": "vscode-js-profile-flame.splitCharts",
         "category": "Debug",
-        "title": "Split Realtime Metrics to Separate Charts",
+        "title": "Split Realtime Performance Charts",
         "icon": "$(expand-all)"
       }
     ],

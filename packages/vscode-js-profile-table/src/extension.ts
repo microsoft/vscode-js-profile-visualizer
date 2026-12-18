@@ -7,6 +7,16 @@ import { DownloadFileProvider } from 'vscode-js-profile-core/src/download-file-p
 import { ProfileEditorProvider } from 'vscode-js-profile-core/src/editor/profileEditorProvider';
 import { ProfileCodeLensProvider } from 'vscode-js-profile-core/src/profileCodeLensProvider';
 
+const TRACE_VIEW_TYPE = 'jsProfileVisualizer.trace.table';
+
+/** URI of the active editor, whether a text or custom editor. */
+const activeResource = () => {
+  const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+  return input instanceof vscode.TabInputText || input instanceof vscode.TabInputCustom
+    ? input.uri
+    : vscode.window.activeTextEditor?.document.uri;
+};
+
 export function activate(context: vscode.ExtensionContext) {
   const lenses = new ProfileCodeLensProvider();
   const extensionUri = context.extensionUri;
@@ -39,6 +49,28 @@ export function activate(context: vscode.ExtensionContext) {
       viewType: 'jsProfileVisualizer.heapsnapshot.table',
       bundle: 'heapsnapshot-client',
       extensionUri,
+    }),
+    // the call trees of a performance trace's threads: the default editor for
+    // trace-like names (see `workbench.editorAssociations` in package.json),
+    // and an option for any JSON file
+    ProfileEditorProvider.register(
+      {
+        kind: 'trace',
+        viewType: TRACE_VIEW_TYPE,
+        bundle: 'trace-client',
+        extensionUri,
+      },
+      { retainContextWhenHidden: true },
+    ),
+    vscode.commands.registerCommand('jsProfileVisualizer.trace.open', (uri?: vscode.Uri) => {
+      const target = uri instanceof vscode.Uri ? uri : activeResource();
+      if (!target) {
+        vscode.window.showErrorMessage(
+          vscode.l10n.t('Open a JSON file to view it as a browser performance trace.'),
+        );
+        return;
+      }
+      return vscode.commands.executeCommand('vscode.openWith', target, TRACE_VIEW_TYPE);
     }),
     vscode.workspace.registerTextDocumentContentProvider(
       'js-viz-download',

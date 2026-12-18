@@ -25,7 +25,7 @@
  *  - Errors are returned as `{ err }`, never thrown across the boundary.
  */
 
-export type DocumentKind = 'cpuprofile' | 'heapprofile' | 'heapsnapshot';
+export type DocumentKind = 'cpuprofile' | 'heapprofile' | 'heapsnapshot' | 'trace';
 
 /** Mirrors the historic `Category` enum. */
 export const enum Category {
@@ -175,6 +175,12 @@ export interface IFlameBoxes {
   boxId: Uint32Array;
   /** When a filter is active, 1 if the box matches the filter. */
   matches?: Uint8Array;
+  /**
+   * 1 if the box is an aggregate of adjacent boxes narrower than minWidth (it takes
+   * the locationId covering most of the run; boxId has bit 31 set and
+   * getFlameBoxDetails returns null for it).
+   */
+  aggregate?: Uint8Array;
   /** Deepest depth across the whole flame graph (not just this range). */
   maxDepth: number;
   /** Total x extent of the graph (µs or bytes). */
@@ -387,6 +393,227 @@ export interface HeapSnapshotMethods {
 }
 
 // ---------------------------------------------------------------------------
+// Performance trace model (Chrome DevTools Performance panel / chrome://tracing
+// / Node.js --trace-events / VS Code traces: the Trace Event Format)
+// ---------------------------------------------------------------------------
+//
+// Times in this section are MICROSECONDS relative to `ITraceInfo.start`
+// (i.e. the earliest relevant trace timestamp is 0), unless noted.
+//
+// CPU samples recorded in the trace (Profile/ProfileChunk events) become one
+// call tree per thread. A client selects which thread (and optionally which
+// time range) its `callTree.*` requests operate on with
+// `trace.selectCallTree`; the selection is per client, like filters. This
+// lets the existing call tree table and flame views be reused for traces.
+
+/** Mirrors the DevTools timeline event categories. */
+export const enum TraceCategory {
+  Scripting = 0,
+  Rendering = 1,
+  Painting = 2,
+  Loading = 3,
+  GC = 4,
+  /** Browser/system work: RunTask overhead, IPC, etc. */
+  System = 5,
+  GPU = 6,
+  Idle = 7,
+  Other = 8,
+}
+
+export interface ITraceThread {
+  /** Stable index used by the other trace methods. */
+  id: number;
+  pid: number;
+  tid: number;
+  /** From thread_name metadata, e.g. "CrRendererMain", "DedicatedWorker thread". */
+  name: string;
+  processName: string;
+  /** Display label, e.g. "Main — https://example.com/" or "Worker — worker.js". */
+  label: string;
+  kind: 'main' | 'worker' | 'compositor' | 'raster' | 'gpu' | 'browser' | 'node' | 'other';
+  /** Whether this thread has CPU samples (a call tree is available). */
+  hasSamples: boolean;
+  /** Number of timeline events (slices) on the thread. */
+  eventCount: number;
+  /** Busy (non-idle) time on this thread, µs. */
+  busyTime: number;
+}
+
+export const enum TraceMarkerKind {
+  Navigation = 0,
+  FirstPaint = 1,
+  FirstContentfulPaint = 2,
+  LargestContentfulPaint = 3,
+  DOMContentLoaded = 4,
+  Load = 5,
+  /** performance.mark() */
+  UserMark = 6,
+  /** performance.measure() (has a duration) */
+  UserMeasure = 7,
+  /** console.time/timeStamp */
+  Console = 8,
+  /** A user interaction (EventTiming), with duration = interaction latency */
+  Interaction = 9,
+  /** A task longer than 50ms on a main thread */
+  LongTask = 10,
+  Other = 11,
+  /** A layout shift (CLS contribution); \score\ holds the shift score. */
+  LayoutShift = 12,
+}
+
+export interface ITraceMarker {
+  id: number;
+  kind: TraceMarkerKind;
+  name: string;
+  ts: number;
+  /** Duration for measures, interactions and long tasks. */
+  dur?: number;
+  threadId?: number;
+  /** For layout shifts: the shift score. */
+  score?: number;
+  /** For interactions: the event type (click, keydown, ...) and phases (µs). */
+  interaction?: {
+    type: string;
+    inputDelay: number;
+    processingDuration: number;
+    presentationDelay: number;
+  };
+}
+
+export interface ITraceInfo {
+  kind: 'trace';
+  /** Producer, when known. */
+  source: 'devtools' | 'chrome' | 'node' | 'vscode' | 'unknown';
+  /** Absolute trace clock value (µs) of time 0, for display/debugging. */
+  start: number;
+  /** Duration of the trace (µs). */
+  duration: number;
+  /** URL of the inspected page, if known. */
+  url?: string;
+  threads: ITraceThread[];
+  /** The thread to show first (the inspected page's main thread, or busiest). */
+  defaultThreadId: number;
+  markers: ITraceMarker[];
+  /** Total event count after parsing (for the status bar). */
+  eventCount: number;
+}
+
+export interface ITrackQuery {
+  threadId: number;
+  start: number;
+  end: number;
+  /** Level-of-detail cutoff in µs (~1 device px). */
+  minWidth: number;
+}
+
+export const enum TraceBoxKind {
+  /** A trace event slice (RunTask, FunctionCall, Layout, ...). */
+  Event = 0,
+  /** A JS frame derived from CPU samples, nested inside events. */
+  JsFrame = 1,
+}
+
+/**
+ * Columnar boxes for one thread's timeline, like IFlameBoxes. Trace event
+ * slices and JS frames (from samples) are merged into one hierarchy, as the
+ * DevTools "Main" track does. Sorted by (depth, x1).
+ */
+export interface ITrackBoxes {
+  x1: Float64Array;
+  x2: Float64Array;
+  depth: Uint16Array;
+  kind: Uint8Array;
+  category: Uint8Array;
+  /** Index into `names` (response-local string table). */
+  nameIndex: Uint32Array;
+  names: string[];
+  /**
+   * For JS frames: locationId in the thread's call tree location table
+   * (`callTree.getInfo` after `trace.selectCallTree(threadId)`). Otherwise 0xffffffff.
+   */
+  locationId: Uint32Array;
+  /** Stable id for `getTrackBoxDetails`. */
+  boxId: Uint32Array;
+  /**
+   * Bit flags: 1 = long task, 2 = has warning (e.g. forced reflow), 4 = matches filter,
+   * 8 = aggregate (a run of adjacent boxes narrower than minWidth merged into one;
+   * named like "(N events)"; boxId has bit 31 set).
+   */
+  flags: Uint8Array;
+  maxDepth: number;
+}
+
+export interface ITrackBoxDetails {
+  boxId: number;
+  threadId: number;
+  kind: TraceBoxKind;
+  name: string;
+  category: TraceCategory;
+  start: number;
+  duration: number;
+  /** Self time: duration minus children. */
+  selfTime: number;
+  depth: number;
+  /** Trace event category string, e.g. "devtools.timeline". */
+  traceCategory?: string;
+  /** Selected event args, flattened to display strings (bounded in size). */
+  args?: { key: string; value: string }[];
+  /** For JS frames. */
+  locationId?: number;
+  /** Ancestors from the top (index 0) to this box. */
+  stack: { boxId: number; name: string; kind: TraceBoxKind }[];
+  /** Warning text, e.g. "Long task took 120ms" or "Forced reflow". */
+  warning?: string;
+}
+
+/** Self time per TraceCategory (indexed by category) over a range. */
+export interface ITraceSummary {
+  start: number;
+  end: number;
+  threadId?: number;
+  /** Length = number of TraceCategory values; µs. */
+  categories: Float64Array;
+  /** Top events by self time in the range. */
+  topEvents: { name: string; category: TraceCategory; selfTime: number; count: number }[];
+}
+
+/**
+ * Activity histogram for the overview: `buckets` columns over [start, end],
+ * each with the busy fraction per category.
+ * Layout: `values[bucket * categoryCount + category]` in 0..1.
+ */
+export interface ITraceActivity {
+  start: number;
+  end: number;
+  buckets: number;
+  categoryCount: number;
+  values: Float32Array;
+}
+
+export interface TraceMethods {
+  getInfo(): ITraceInfo;
+  getTrack(query: ITrackQuery): ITrackBoxes;
+  getTrackBoxDetails(threadId: number, boxId: number): ITrackBoxDetails | null;
+  /** Category breakdown for a range (all threads if threadId omitted). */
+  getSummary(start: number, end: number, threadId?: number): ITraceSummary;
+  getActivity(threadId: number, start: number, end: number, buckets: number): ITraceActivity;
+  /**
+   * Selects the CPU call tree that this client's `callTree.*` requests use:
+   * the given thread's samples, optionally restricted to [start, end).
+   * Returns the call tree info (with its own location table).
+   */
+  selectCallTree(threadId: number, start?: number, end?: number): ICallTreeInfo;
+  /**
+   * The location table of a thread's call tree (the same table
+   * \selectCallTree(threadId)\ returns), without changing the client's selection.
+   * Used to resolve JS frame \locationId\s in tracks.
+   */
+  getThreadLocations(threadId: number): ILocationTable;
+  /** Sets the filter used to flag matching boxes in getTrack (flags & 4). Per client. */
+  setFilter(filter: QueryExpr | null): { matchCount: number };
+}
+
+// ---------------------------------------------------------------------------
 // Transport
 // ---------------------------------------------------------------------------
 
@@ -399,7 +626,8 @@ type Namespaced<P extends string, T> = {
 };
 
 export type ModelMethods = Namespaced<'callTree', CallTreeMethods> &
-  Namespaced<'heap', HeapSnapshotMethods>;
+  Namespaced<'heap', HeapSnapshotMethods> &
+  Namespaced<'trace', TraceMethods>;
 export type ModelMethodName = keyof ModelMethods;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -448,6 +676,11 @@ export interface IModelLoadProgress {
   progress: number;
   phase: 'reading' | 'parsing' | 'indexing' | 'ready' | 'error';
   error?: string;
+  /**
+   * For errors: `notTrace` when a document opened as a trace isn't one (e.g.
+   * an unrelated `.json.gz`), so the host can reopen it in the default editor.
+   */
+  reason?: 'notTrace';
 }
 
 /** Client-side interface used by webviews; implemented by both transports. */
@@ -507,4 +740,13 @@ export type WorkerInboundMessage =
   | IWorkerReleaseClientMessage
   | ModelRequest;
 
-export type WorkerOutboundMessage = ModelResponse | IModelLoadProgress;
+/**
+ * Diagnostics from the worker about how a document was loaded (e.g. which
+ * gzip decompressor was used, load timings). Not forwarded to webviews.
+ */
+export interface IModelDiagnostic {
+  type: 'modelDiagnostic';
+  message: string;
+}
+
+export type WorkerOutboundMessage = ModelResponse | IModelLoadProgress | IModelDiagnostic;

@@ -17,6 +17,7 @@ interface IDebugBox {
   x2: number;
   depth: number;
   matches: boolean;
+  aggregate: boolean;
   rect: { x: number; y: number; width: number; height: number };
 }
 
@@ -45,7 +46,10 @@ const debug = <T>(page: Page, fn: (d: IFlameDebug) => T) =>
 
 const view = (page: Page) => debug(page, d => d.view);
 const selected = (page: Page) => debug(page, d => d.selected && { ...d.selected });
-const boxes = (page: Page, minWidth = 30) =>
+/** Function boxes on screen; merged runs of tiny frames are left out. */
+const boxes = async (page: Page, minWidth = 30) =>
+  (await allBoxes(page, minWidth)).filter(b => !b.aggregate);
+const allBoxes = (page: Page, minWidth: number) =>
   page.evaluate(w => window.__flameDebug.boxes(w), minWidth);
 
 const center = (b: IDebugBox) => ({
@@ -56,16 +60,23 @@ const center = (b: IDebugBox) => ({
 test('cpu profile renders both layouts', async ({ page }) => {
   const errors = await open(page, 'small.cpuprofile');
   expect(await debug(page, d => d.mode)).toBe(0);
-  await expect(page.getByTestId('mode-chronological')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('mode-chronological')).toHaveAttribute('aria-checked', 'true');
   const chronological = await boxes(page, 1);
   expect(chronological.length).toBeGreaterThan(5);
 
   await page.getByTestId('mode-left-heavy').click();
   await expect.poll(() => debug(page, d => d.mode)).toBe(1);
-  await expect(page.getByTestId('mode-left-heavy')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('mode-left-heavy')).toHaveAttribute('aria-checked', 'true');
   await expect.poll(async () => (await boxes(page, 1)).length).toBeGreaterThan(5);
   // left heavy merges stacks, so the first root box starts at 0
   expect((await boxes(page, 1)).filter(b => b.depth === 0)[0].x1).toBe(0);
+  // a radio group: one tab stop, arrow keys switch
+  await expect(page.getByTestId('mode-chronological')).toHaveAttribute('tabindex', '-1');
+  await page.getByTestId('mode-left-heavy').focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByTestId('mode-chronological')).toBeFocused();
+  await expect(page.getByTestId('mode-chronological')).toHaveAttribute('aria-checked', 'true');
+  await expect.poll(() => debug(page, d => d.mode)).toBe(0);
   expect(errors).toEqual([]);
 });
 
@@ -149,6 +160,52 @@ test('double-click zooms to a box, keyboard navigates', async ({ page }) => {
   await expect.poll(async () => (await selected(page))?.boxId).toBe(target.boxId);
   await page.keyboard.press('0');
   await expect.poll(async () => (await view(page)).start).toBe(0);
+});
+
+test('zoom controls, W/S/A/D and the live region', async ({ page }) => {
+  await open(page, 'small.cpuprofile');
+  const span = async () => (await view(page)).end - (await view(page)).start;
+  const full = await span();
+  await expect(page.getByTestId('zoom-out')).toBeDisabled();
+  await expect(page.getByTestId('reset-zoom')).toBeDisabled();
+  await page.getByTestId('zoom-in').click();
+  await expect.poll(span).toBeLessThan(full);
+  await expect(page.getByTestId('zoom-out')).toBeEnabled();
+  await page.getByTestId('reset-zoom').click();
+  await expect.poll(span).toBe(full);
+  await expect(page.getByTestId('reset-zoom')).toBeDisabled();
+
+  await page.getByTestId('flame-chart').focus();
+  await page.keyboard.press('w');
+  await page.keyboard.press('w');
+  expect(await span()).toBeLessThan(full * 0.7);
+  const before = await view(page);
+  await page.keyboard.press('d');
+  expect((await view(page)).start).toBeGreaterThan(before.start);
+  await page.keyboard.press('s');
+  expect(await span()).toBeGreaterThan(before.end - before.start);
+
+  // zooming in all the way disables zoom in
+  for (let i = 0; i < 80 && (await page.getByTestId('zoom-in').isEnabled()); i++) {
+    await page.keyboard.press('w');
+  }
+  await expect(page.getByTestId('zoom-in')).toBeDisabled();
+  await page.keyboard.press('0');
+
+  // keyboard selection is announced
+  await page.keyboard.press('ArrowDown');
+  const name = (await selected(page))!;
+  await expect(page.getByTestId('live-region')).toContainText(/total .*%/);
+  expect(name).toBeTruthy();
+});
+
+test('the stack has a plain label', async ({ page }) => {
+  await open(page, 'small.cpuprofile');
+  const target = (await boxes(page)).find(b => b.depth === 2)!;
+  await page.mouse.click(center(target).x, center(target).y);
+  const list = page.getByTestId('stack-list');
+  await expect(list).toBeVisible();
+  expect(await list.evaluate(l => l.previousElementSibling?.textContent)).toBe('Stack');
 });
 
 test('ctrl+click opens the file', async ({ page }) => {
@@ -309,6 +366,22 @@ const findWideObject = (page: Page) =>
     }
     return undefined;
   });
+
+test('merged runs of tiny frames have no function label and zoom in on click', async ({ page }) => {
+  await open(page, 'tsc-large.cpuprofile');
+  const before = await view(page);
+  const merged = (await allBoxes(page, 1))
+    .filter(b => b.aggregate)
+    .sort((a, b) => b.rect.width - a.rect.width)[0];
+  expect(merged, 'a merged box at full zoom').toBeDefined();
+  await page.mouse.move(merged.rect.x + merged.rect.width / 2, merged.rect.y + 8);
+  await expect(page.getByTestId('flame-tooltip')).toContainText('Merged frames');
+  await page.mouse.click(merged.rect.x + merged.rect.width / 2, merged.rect.y + 8);
+  await expect
+    .poll(async () => (await view(page)).end - (await view(page)).start)
+    .toBeLessThan((before.end - before.start) / 2);
+  expect(await page.evaluate(() => window.__flameDebug.selected)).toBeUndefined();
+});
 
 test('retainers view renders, selects and expands', async ({ page }) => {
   const errors: string[] = [];

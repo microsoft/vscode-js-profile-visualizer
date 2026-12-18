@@ -9,6 +9,7 @@ import * as vscode from 'vscode';
 import type { DocumentKind, IWorkerOpenMessage, WorkerInboundMessage } from '../protocol';
 import { initWasm, WASM_FILE_NAME } from '../wasm';
 import { loadWasmSource } from '../worker/loadWasm';
+import { webGunzip } from '../worker/gunzip';
 import { ModelWorker } from '../worker/modelWorker';
 import { createWorkerFromScript, fetchWasm, logWorkerPath, workerTransport } from './blobWorker';
 import { IWorkerTransport } from './transport';
@@ -21,6 +22,7 @@ const createInProcessWorker = (): IWorkerTransport => {
   const model = new ModelWorker({
     post: m => setTimeout(() => listeners.forEach(l => l(m)), 0),
     loadWasm: async source => initWasm(await loadWasmSource(source)),
+    gunzip: webGunzip,
   });
 
   return {

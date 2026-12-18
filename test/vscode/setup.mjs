@@ -11,7 +11,7 @@
 // ../vscode-v8-heap-tools/fixtures next to this repo (like the playground).
 
 import * as esbuild from 'esbuild';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -63,6 +63,11 @@ export const FIXTURES = [
   'small.heapprofile',
   'issue183-crash.heapsnapshot',
 ];
+
+/** Trace fixtures (optional: tests skip when missing), and the Trace-* name they're also copied to. */
+export const TRACE_FIXTURES = [['chrome-page.json.gz', 'Trace-20261217T102700.json.gz']];
+/** An uncompressed copy of the trace, with a DevTools-style name. */
+export const PLAIN_TRACE = 'Trace-20261217T102800.json';
 
 const lensSource = `// Sample file referenced by sample.cpuprofile
 function busy() {
@@ -144,6 +149,34 @@ export const prepareWorkspace = () => {
     snapshot.subarray(0, snapshot.length >> 1),
   );
   writeFileSync(join(workspaceDir, 'garbage.heapprofile'), 'not a profile \u0000\u0001');
+
+  // performance traces are copied as-is (gzipped; the trace parser gunzips),
+  // also under a DevTools-style name that opens in the timeline by default
+  for (const [name, copy] of TRACE_FIXTURES) {
+    if (existsSync(join(fixturesDir, name))) {
+      cpSync(join(fixturesDir, name), join(workspaceDir, name));
+      cpSync(join(fixturesDir, name), join(workspaceDir, copy));
+      writeFileSync(
+        join(workspaceDir, PLAIN_TRACE),
+        gunzipSync(readFileSync(join(fixturesDir, name))),
+      );
+    }
+  }
+  // JSON that isn't a trace, for the "Open as Performance Trace" error state
+  writeFileSync(
+    join(workspaceDir, 'not-a-trace.json'),
+    JSON.stringify({ name: 'not-a-trace', version: '1.0.0', scripts: {} }, null, 2),
+  );
+  // ...gzipped, which the trace table opens by default, then hands to VS Code
+  writeFileSync(
+    join(workspaceDir, 'not-a-trace.json.gz'),
+    gzipSync(JSON.stringify({ name: 'not-a-trace', version: '1.0.0', scripts: {} })),
+  );
+  // gzipped profiles open like the uncompressed ones
+  writeFileSync(
+    join(workspaceDir, 'small.cpuprofile.gz'),
+    gzipSync(readFixture('small.cpuprofile')),
+  );
 
   writeFileSync(
     join(workspaceDir, '.vscode', 'settings.json'),

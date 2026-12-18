@@ -9,6 +9,7 @@ import { stat } from 'fs/promises';
 import { join } from 'path';
 import { parentPort } from 'worker_threads';
 import { initWasm, WASM_FILE_NAME } from '../wasm';
+import { nodeGunzip } from './gunzip.node';
 import { ModelWorker } from './modelWorker';
 
 if (!parentPort) {
@@ -22,6 +23,7 @@ const worker = new ModelWorker({
     initWasm(
       source && typeof source !== 'string' ? source : readFileSync(join(__dirname, WASM_FILE_NAME)),
     ),
+  gunzip: nodeGunzip,
   openFile: async path => ({
     size: (await stat(path)).size,
     // async iteration pauses the stream while the parser consumes each chunk

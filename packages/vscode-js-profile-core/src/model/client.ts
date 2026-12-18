@@ -5,6 +5,7 @@
 import type {
   DocumentKind,
   IModelClient,
+  IModelDiagnostic,
   IModelLoadProgress,
   ModelArgs,
   ModelMethodName,
@@ -48,6 +49,9 @@ export class ModelClient implements IModelClient {
   private readonly disposeListeners = new Set<() => void>();
 
   public readonly ready: Promise<void>;
+
+  /** Diagnostic messages from the worker, e.g. which gzip decompressor it used. */
+  public readonly diagnostics: string[] = [];
 
   /** Latest progress received, if any. */
   public get progress() {
@@ -209,6 +213,8 @@ export class ModelClient implements IModelClient {
       }
     } else if (isMessage<IModelLoadProgress>(message, 'modelProgress')) {
       this.pushProgress(message);
+    } else if (isMessage<IModelDiagnostic>(message, 'modelDiagnostic')) {
+      this.diagnostics.push(String(message.message));
     }
   }
 }

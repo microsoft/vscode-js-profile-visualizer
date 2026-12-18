@@ -15,10 +15,13 @@ The extension is the default editor for these files:
 | `.cpuprofile` | CPU profile: the [JavaScript debugger](https://github.com/microsoft/vscode-js-debug), `node --cpu-prof`, or the inspector `Profiler.stop` command |
 | `.heapprofile` | Sampling heap profile: the JavaScript debugger, the DevTools **Memory** panel ("Allocation sampling"), or `node --heap-prof` |
 | `.heapsnapshot` | Heap snapshot: the JavaScript debugger, the DevTools **Memory** panel, `node --heapsnapshot-signal`, or `v8.writeHeapSnapshot()` |
+| `Trace-*.json`, `*.trace.json`, `*.json.gz` | Browser performance trace: the DevTools **Performance** panel, chrome://tracing, Node.js `--trace-events`, or VS Code (see [Performance traces](#performance-traces)) |
+
+Gzipped profiles (`.cpuprofile.gz`, `.heapprofile.gz`, `.heapsnapshot.gz`) open the same way.
 
 To record one in VS Code, start debugging a Node.js or browser target, then run **Debug: Take Performance Profile** from the Command Palette or the Call Stack view. Choose CPU profile, heap profile or heap snapshot. When the profile is saved, it opens in this table.
 
-If a file opens in a different editor, run **View: Reopen Editor With...** and select the table visualizer.
+If a file opens in a different editor, run **View: Reopen Editor With...** and select **CPU Profile**, **Heap Profile**, **Heap Snapshot** or **Browser Performance Trace**.
 
 The extension also works in [vscode.dev](https://vscode.dev), on remote workspaces, and in untrusted and virtual workspaces.
 
@@ -44,6 +47,15 @@ The snapshot view matches the **Summary** view of the DevTools Memory panel. It 
 - Expand a constructor to list its objects, and expand an object to see the objects it references.
 - Select an object to show its **retainers** (the objects that keep it alive) in the lower panel. Expand them to follow the retaining path back to the GC roots.
 - Select the graph icon on an object to open its retainers as a graph (this needs the flame chart extension).
+
+## Performance traces
+
+The table shows the JavaScript call trees of browser performance traces: recordings from the Performance panel of Chrome DevTools (**Save profile…**), chrome://tracing, Node.js `--trace-events`, or VS Code, in the Trace Event Format.
+
+- Files named `Trace-*.json` or `*.trace.json` (as DevTools saves them), and gzipped JSON (`*.json.gz`), open in the table by default. Gzipped files that turn out not to be traces open in VS Code's default editor instead.
+- To open any other `.json` file as a trace, right-click it in the Explorer (or its editor tab) and select **Open as Browser Performance Trace**, or run **View: Reopen Editor With...** and select **Browser Performance Trace**. Plain JSON files still open in the text editor by default.
+- Pick a thread in the toolbar (**Thread**) to see the call tree of its CPU samples. Only threads with JavaScript samples can be selected (record with the **JavaScript samples** setting of DevTools enabled, the default).
+- Everything else works like for CPU profiles: bottom-up and top-down views, callers and callees, filtering, and opening source files. The flame button opens the trace's timeline (this needs the flame chart extension).
 
 ## Keyboard
 

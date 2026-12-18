@@ -33,9 +33,9 @@ export const formatBytes = (bytes: number) => {
   return `${value.toFixed(digits)} ${byteUnits[unit]}`;
 };
 
-/** Formats a value of the given document kind (µs for CPU profiles, bytes otherwise). */
+/** Formats a value of the given document kind (µs for CPU profiles and traces, bytes otherwise). */
 export const formatValue = (kind: DocumentKind, value: number) =>
-  kind === 'cpuprofile' ? formatDuration(value) : formatBytes(value);
+  kind === 'cpuprofile' || kind === 'trace' ? formatDuration(value) : formatBytes(value);
 
 /** Formats a value relative to a total as a percentage, e.g. `12.3%`. */
 export const formatPercent = (value: number, total: number) => {

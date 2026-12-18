@@ -3,9 +3,10 @@
  *--------------------------------------------------------*/
 
 import { FunctionComponent, h } from 'preact';
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { QueryExpr } from '../model/protocol';
 import { parseQuery, PropertyType, queryHelp, QuerySchema } from '../ql';
+import { placePopover } from './popover';
 import styles from './queryInput.css';
 import { classes } from './util';
 
@@ -50,34 +51,71 @@ const OptionToggle: FunctionComponent<{
     data-testid={testId}
     onClick={onToggle}
   >
-    <i className={`codicon codicon-${icon}`} />
+    <i className={`codicon codicon-${icon}`} aria-hidden="true" />
   </button>
 );
 
-const QueryHelp: FunctionComponent<{ schema: QuerySchema; onClose: () => void }> = ({
-  schema,
-  onClose,
-}) => {
+let instances = 0;
+
+const QueryHelp: FunctionComponent<{
+  id: string;
+  schema: QuerySchema;
+  anchor: HTMLElement;
+  onClose: (refocus: boolean) => void;
+}> = ({ id, schema, anchor, onClose }) => {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
       if (!ref.current?.parentElement?.contains(e.target as Node)) {
-        onClose();
+        onClose(false);
       }
     };
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [onClose]);
 
+  // keep the popover within the viewport, also when the window resizes
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) {
+      return;
+    }
+    const place = () => {
+      el.style.maxHeight = '';
+      el.style.width = '';
+      const natural = el.getBoundingClientRect();
+      const p = placePopover(
+        anchor.getBoundingClientRect(),
+        { width: natural.width, height: el.scrollHeight },
+        { width: document.documentElement.clientWidth, height: window.innerHeight },
+      );
+      el.style.left = `${p.left}px`;
+      el.style.top = `${p.top}px`;
+      el.style.width = `${p.width}px`;
+      el.style.maxHeight = `${p.maxHeight}px`;
+      el.dataset.flipped = String(p.flipped);
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [anchor]);
   const columns = Object.entries(schema);
   const example = columns.find(([, d]) => d.type === PropertyType.Number)?.[0];
   return (
     <div
       className={styles.help}
+      id={id}
       ref={ref}
       role="dialog"
       aria-label="Query syntax"
+      tabIndex={-1}
       data-testid="query-help"
+      onKeyDown={e => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          onClose(true);
+        }
+      }}
     >
       <p>
         Type text to match names and paths, or filter by column with{' '}
@@ -127,6 +165,11 @@ export const QueryInput: FunctionComponent<IQueryInputProps> = ({
   const [state, setState] = useState(initialValue);
   const [error, setError] = useState<string | undefined>();
   const [showHelp, setShowHelp] = useState(false);
+  const helpButton = useRef<HTMLButtonElement>(null);
+  const ids = useMemo(() => {
+    const n = ++instances;
+    return { error: `query-error-${n}`, help: `query-help-${n}` };
+  }, []);
   const help = useMemo(() => queryHelp(schema), [schema]);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const latest = useRef({ onChange, schema });
@@ -156,9 +199,17 @@ export const QueryInput: FunctionComponent<IQueryInputProps> = ({
   };
 
   return (
-    <div className={styles.wrapper}>
+    <div
+      className={styles.wrapper}
+      onKeyDown={e => {
+        if (e.key === 'Escape' && showHelp) {
+          e.stopPropagation();
+          setShowHelp(false);
+          helpButton.current?.focus();
+        }
+      }}
+    >
       <div className={classes(styles.box, error && styles.invalid)}>
-        <i className={`codicon codicon-filter ${styles.icon}`} aria-hidden="true" />
         <input
           type="text"
           spellCheck={false}
@@ -168,6 +219,7 @@ export const QueryInput: FunctionComponent<IQueryInputProps> = ({
           title={error ?? help}
           aria-label={placeholder}
           aria-invalid={!!error}
+          aria-describedby={error ? ids.error : undefined}
           data-testid="filter"
           onInput={e => update({ ...state, text: (e.target as HTMLInputElement).value })}
           onKeyDown={e => {
@@ -181,7 +233,7 @@ export const QueryInput: FunctionComponent<IQueryInputProps> = ({
           }}
         />
         {badge && !error && (
-          <span className={styles.badge} data-testid="filter-badge">
+          <span className={styles.badge} data-testid="filter-badge" aria-hidden="true">
             {badge}
           </span>
         )}
@@ -205,18 +257,37 @@ export const QueryInput: FunctionComponent<IQueryInputProps> = ({
           title="Query syntax help"
           aria-label="Query syntax help"
           aria-expanded={showHelp}
+          aria-haspopup="dialog"
+          aria-controls={showHelp ? ids.help : undefined}
           data-testid="filter-help"
+          ref={helpButton}
           onClick={() => setShowHelp(!showHelp)}
         >
-          <i className="codicon codicon-question" />
+          <i className="codicon codicon-question" aria-hidden="true" />
         </button>
       </div>
       {error && (
-        <div className={styles.error} role="alert" data-testid="filter-error">
+        <div className={styles.error} role="alert" id={ids.error} data-testid="filter-error">
           {error}
         </div>
       )}
-      {showHelp && <QueryHelp schema={schema} onClose={() => setShowHelp(false)} />}
+      {/* announces match counts to screen readers as the filter changes */}
+      <span className={styles.srOnly} role="status" aria-live="polite" data-testid="filter-live">
+        {!error && state.text ? badge ?? '' : ''}
+      </span>
+      {showHelp && helpButton.current && (
+        <QueryHelp
+          id={ids.help}
+          schema={schema}
+          anchor={helpButton.current}
+          onClose={refocus => {
+            setShowHelp(false);
+            if (refocus) {
+              helpButton.current?.focus();
+            }
+          }}
+        />
+      )}
     </div>
   );
 };

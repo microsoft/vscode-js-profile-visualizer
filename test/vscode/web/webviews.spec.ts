@@ -3,6 +3,8 @@
  *--------------------------------------------------------*/
 
 import { expect, Frame, Page, test } from '@playwright/test';
+import { existsSync } from 'fs';
+import { join } from 'path';
 
 const TABLE = 'ms-vscode.vscode-js-profile-table';
 const FLAME = 'ms-vscode.vscode-js-profile-flame';
@@ -161,6 +163,34 @@ test.describe('profile visualizers in VS Code for the web', () => {
     expectClean(w);
   });
 
+  test('opens a performance trace in the table, then the timeline', async ({ page }) => {
+    // copied into the workspace by test/vscode/setup.mjs when the fixture exists
+    const name = 'Trace-20261217T102700.json.gz';
+    test.skip(
+      !existsSync(join(__dirname, '..', '..', '..', '.vscode-test', 'workspace', name)),
+      'trace fixture not available',
+    );
+    const w = watch(page);
+    const logs: string[] = [];
+    page.on('worker', worker => worker.on('console', m => logs.push(m.text())));
+    await openWorkbench(page);
+    await openFile(page, name);
+
+    // Trace-*.json.gz opens in the table by default
+    const table = await webview(page, TABLE, 'thread-picker');
+    await expect(table.getByTestId('call-tree').getByTestId('fn').first()).toBeVisible();
+    await expect(table.getByTestId('status')).not.toHaveClass(/error/);
+    await expect(table.getByRole('combobox', { name: 'Thread:' })).toBeVisible();
+    await table.getByTestId('open-flame').click();
+    await webview(page, FLAME, 'trace-view');
+
+    // read and parsed once for both editors, in a Web Worker, which gunzips natively
+    expect(w.reads.get(name)).toBe(1);
+    await expect.poll(() => logs.join('\n')).toContain('decompressing with native gunzip');
+    expect(w.assets.get('modelWorker.web.js')).toBe(1);
+    expectClean(w);
+  });
+
   test('heap snapshot retainers graph opens in the flame extension', async ({ page }) => {
     const w = watch(page);
     await openWorkbench(page);
@@ -190,6 +220,60 @@ test.describe('profile visualizers in VS Code for the web', () => {
       await expect(frame.getByText('Could not load the profile').first()).toBeVisible();
       await expect(frame.locator('.codicon-loading')).toHaveCount(0);
       expect(w.csp).toEqual([]);
+    });
+  }
+
+  // Cold start: time from opening the file in a fresh workbench to the first
+  // rendered rows/frame, with the model load breakdown logged by the worker.
+  // Reported (not asserted, beyond a generous bound) since CI machines vary.
+  // first rows of the table, which is the default editor for both
+  for (const [name, ext, testId] of [
+    ['small.cpuprofile', TABLE, 'row'],
+    ['Trace-20261217T102700.json.gz', TABLE, 'row'],
+  ] as const) {
+    test(`cold start: ${name}`, async ({ page }, testInfo) => {
+      test.skip(
+        !existsSync(join(__dirname, '..', '..', '..', '.vscode-test', 'workspace', name)),
+        'fixture not available',
+      );
+      const logs: string[] = [];
+      let start = 0;
+      const collect = (text: string) => {
+        const m = /(profile model worker: \w+|\w+ model ready in .*)/.exec(text);
+        if (m && !logs.some(l => l.includes(m[1]))) {
+          logs.push(`${m[1]} @${Date.now() - start}ms`);
+        }
+      };
+      page.on('console', m => collect(m.text()));
+      page.on('worker', w => w.on('console', m => collect(m.text())));
+      await openWorkbench(page);
+      start = Date.now();
+      await openFile(page, name);
+      // poll quickly (expect.poll backs off to 1s, too coarse to measure)
+      const visible = async () => {
+        for (const f of page.frames()) {
+          if (
+            f.parentFrame()?.url().includes(`extensionId=${ext}`) &&
+            (await f
+              .getByTestId(testId)
+              .first()
+              .isVisible()
+              .catch(() => false))
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
+      while (!(await visible())) {
+        expect(Date.now() - start, 'time to first content').toBeLessThan(30_000);
+        await page.waitForTimeout(20);
+      }
+      const elapsed = Date.now() - start;
+      const summary = `${name}: first content after ${elapsed}ms; ${logs.join('; ')}`;
+      testInfo.annotations.push({ type: 'cold-start', description: summary });
+      console.log(summary);
+      expect(elapsed).toBeLessThan(20_000);
     });
   }
 

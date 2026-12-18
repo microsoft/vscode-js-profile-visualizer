@@ -19,6 +19,7 @@ import { RealtimeSessionTracker, readRealtimeSettings } from './realtimeSessionT
 import { RealtimeWebviewProvider } from './realtimeWebviewProvider';
 
 const RETAINERS_VIEW_TYPE = 'jsProfileVisualizer.heapsnapshot.flame';
+const TRACE_VIEW_TYPE = 'jsProfileVisualizer.trace.flame';
 
 /** Arguments of the retainers panel; the webview saves them in its state so it can be restored. */
 interface IRetainersPanelState {
@@ -83,6 +84,13 @@ export function activate(context: vscode.ExtensionContext) {
         bundle: 'heap-client',
         extensionUri,
       },
+      { retainContextWhenHidden: true },
+    ),
+
+    // the timeline of performance traces; an option for any JSON file (the
+    // table extension's call tree is the default for trace-like names)
+    ProfileEditorProvider.register(
+      { kind: 'trace', viewType: TRACE_VIEW_TYPE, bundle: 'trace-client', extensionUri },
       { retainContextWhenHidden: true },
     ),
 

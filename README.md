@@ -1,9 +1,9 @@
 # vscode-js-profile-visualizer
 
-VS Code extensions for viewing JavaScript CPU profiles, heap profiles and heap snapshots. They pair with the [JavaScript debugger](https://github.com/microsoft/vscode-js-debug), which records the profiles.
+VS Code extensions for viewing JavaScript CPU profiles, heap profiles, heap snapshots and performance traces. They pair with the [JavaScript debugger](https://github.com/microsoft/vscode-js-debug), which records the profiles.
 
 - [Table Visualizer for JavaScript Profiles](./packages/vscode-js-profile-table/README.md) (`ms-vscode.vscode-js-profile-table`): bottom-up and top-down tables, callers and callees, heap snapshot summary with retainers, and code lenses.
-- [Flame Chart Visualizer for JavaScript Profiles](./packages/vscode-js-profile-flame/README.md) (`ms-vscode.vscode-js-profile-flame`): chronological and left-heavy flame charts, the heap snapshot retainers graph, and the Realtime Performance view.
+- [Flame Chart Visualizer for JavaScript Profiles](./packages/vscode-js-profile-flame/README.md) (`ms-vscode.vscode-js-profile-flame`): chronological and left-heavy flame charts, the performance trace timeline, the heap snapshot retainers graph, and the Realtime Performance view.
 
 The rest of this file is for contributors. For how to use the extensions, follow the links above.
 
@@ -21,8 +21,9 @@ Profiles are parsed and queried by Rust models compiled to WebAssembly: the `@vs
                                                                            └──────────────────────────┘
 ```
 
-- `packages/vscode-js-profile-core/src/model/protocol.ts` is the contract between all three. It defines the methods (`callTree.*` and `heap.*`), their argument and result shapes, the query AST and the worker messages. Values are microseconds for CPU profiles and bytes for heap profiles, and bulk data is sent as typed arrays.
+- `packages/vscode-js-profile-core/src/model/protocol.ts` is the contract between all three. It defines the methods (`callTree.*`, `heap.*` and `trace.*`), their argument and result shapes, the query AST and the worker messages. Values are microseconds for CPU profiles and bytes for heap profiles, and bulk data is sent as typed arrays.
 - On desktop, the model runs in a Node `worker_threads` worker that reads files on disk itself. For other file systems, and on the web, the host reads the file and sends its contents to the worker. On the web, the worker is a Web Worker started from a Blob URL. Heap snapshots are always fed to the parser incrementally. The worker reports load progress to the views. The host forwards each webview's requests with a per-webview client id, so each view has its own filter. A worker is stopped a few seconds after the last view using it closes (code lenses don't keep it alive), and if the file changes on disk, its model is discarded so the next open reparses it.
+- Performance traces (`kind: 'trace'`, the `trace.*` methods) are parsed by the wasm `TraceParser`, which also gunzips. The timeline queries tracks, summaries and markers. Call trees come from the CPU samples of one thread: `trace.selectCallTree(threadId, start?, end?)` selects, per client, which thread and time range that client's `callTree.*` requests use (without a selection, the default thread's full call tree). The worker caches these call trees in an LRU cache shared by clients that select the same thread and range, and frees them on eviction or when no client selects them anymore. Filters stay per client on each call tree. This lets the CPU call tree table work on traces unchanged, with a thread picker. The table's trace editor is the default for `Trace-*.json(.gz)`, `*.trace.json(.gz)` and `*.json.gz` (through `workbench.editorAssociations` defaults, since a custom editor's priority can't vary per pattern); the timeline, and other JSON files, are options. The worker sniffs the start of the (decompressed) document and reports files without trace events with `reason: 'notTrace'`; trace editors then reopen them in VS Code's default editor.
 - The query language (`@selfTime>1000 foo`) is parsed into a `QueryExpr` AST in the webview (`core/src/ql`) and evaluated in Rust.
 - The playground swaps the extension host for a stub host plus a direct Web Worker running the same model worker code.
 
@@ -53,7 +54,7 @@ npm run compile        # production builds of both extensions (compile:table / c
 
 ## Playground
 
-`npm run playground` serves http://localhost:5199. It runs the table and flame views outside of VS Code against the model worker, with light and dark themes and a log of host calls. Load profiles from the file picker, by drag and drop, or from the fixtures in `../vscode-v8-heap-tools/fixtures` (set `PROFILE_FIXTURES` to use another folder). Use `?fixture=small.cpuprofile&view=table` (or `view=flame`) to open a fixture directly.
+`npm run playground` serves http://localhost:5199. It runs the table and flame views outside of VS Code against the model worker, with light and dark themes and a log of host calls. Load profiles from the file picker, by drag and drop, or from the fixtures in `../vscode-v8-heap-tools/fixtures` (set `PROFILE_FIXTURES` to use another folder). Use `?fixture=small.cpuprofile&view=table` (or `view=flame`) to open a fixture directly. Traces (`.json`/`.json.gz` fixtures, served as-is) open with `?fixture=chrome-page.json.gz&view=trace` for the timeline or `view=table` for the call tree table.
 
 ## Testing
 

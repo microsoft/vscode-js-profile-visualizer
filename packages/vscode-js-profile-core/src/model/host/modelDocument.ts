@@ -130,6 +130,7 @@ export class ModelRegistry {
         refs: e.rc,
         phase: e.doc.progress?.phase,
         error: e.doc.progress?.error,
+        diagnostics: e.doc.diagnostics,
       })),
     };
   }

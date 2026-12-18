@@ -7,6 +7,7 @@
 
 import { initWasm } from '../wasm';
 import { loadWasmSource } from './loadWasm';
+import { webGunzip } from './gunzip';
 import { ModelWorker } from './modelWorker';
 
 interface IWorkerScope {
@@ -18,6 +19,7 @@ const scope = self as unknown as IWorkerScope;
 const worker = new ModelWorker({
   post: (message, transfer) => scope.postMessage(message, transfer),
   loadWasm: async source => initWasm(await loadWasmSource(source)),
+  gunzip: webGunzip,
 });
 
 scope.addEventListener('message', e => worker.handle(e.data));

@@ -25,8 +25,12 @@ import {
   QueryExpr,
 } from 'vscode-js-profile-core/src/model/protocol';
 import { heapSnapshotSchema } from 'vscode-js-profile-core/src/ql';
-import { IItemRow, ILazyTreeSource, LazyTree } from '../tree/lazyTree';
-import { TreeTable } from '../tree/TreeTable';
+import {
+  IItemRow,
+  ILazyTreeSource,
+  LazyTree,
+} from 'vscode-js-profile-core/src/client/tree/lazyTree';
+import { TreeTable } from 'vscode-js-profile-core/src/client/tree/TreeTable';
 import {
   commonStyles as styles,
   errorMessage,

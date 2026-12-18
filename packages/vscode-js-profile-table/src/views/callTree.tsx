@@ -2,12 +2,11 @@
  * Copyright (C) Microsoft Corporation. All rights reserved.
  *--------------------------------------------------------*/
 
-import { Fragment, FunctionComponent, h, render, VNode } from 'preact';
+import { ComponentChild, FunctionComponent, h, render } from 'preact';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import { formatCount, formatValue } from 'vscode-js-profile-core/src/client/format';
 import type { IVscodeHost, ViewMount } from 'vscode-js-profile-core/src/client/host';
 import {
-  getFunctionName,
   getLocationLabel,
   getOpenDocumentRequest,
 } from 'vscode-js-profile-core/src/client/locations';
@@ -18,10 +17,8 @@ import {
   QueryInput,
 } from 'vscode-js-profile-core/src/client/queryInput';
 import { hideShell } from 'vscode-js-profile-core/src/client/shell';
-import { classes } from 'vscode-js-profile-core/src/client/util';
 import type { IWebviewConfig } from 'vscode-js-profile-core/src/common/types';
 import {
-  Category,
   ICallTreeInfo,
   IModelClient,
   ITreeRow,
@@ -30,8 +27,14 @@ import {
   TreeView,
 } from 'vscode-js-profile-core/src/model/protocol';
 import { schemaForKind } from 'vscode-js-profile-core/src/ql';
-import { ILazyTreeSource, IItemRow, LazyTree } from '../tree/lazyTree';
-import { IColumn, TreeTable } from '../tree/TreeTable';
+import {
+  AUTO_EXPAND_BUDGET,
+  CALL_TREE_PAGE_SIZE,
+  CallTreeTable,
+  createCallTreeSource,
+  defaultCallTreeSort,
+} from 'vscode-js-profile-core/src/client/tree/callTreeTable';
+import { LazyTree } from 'vscode-js-profile-core/src/client/tree/lazyTree';
 import { CallersPane } from './callersPane';
 import {
   commonStyles as styles,
@@ -45,14 +48,7 @@ import {
   StatusBar,
   Toolbar,
   useModelProgress,
-  ValueCell,
 } from './common';
-
-const PAGE_SIZE = 100;
-/** Max rows expanded automatically to reveal filter matches. */
-const AUTO_EXPAND_BUDGET = 150;
-const AUTO_EXPAND_MAX_DEPTH = 40;
-const AUTO_EXPAND_PER_PARENT = 8;
 
 interface IPersistedCallTree {
   view: TreeView;
@@ -61,49 +57,31 @@ interface IPersistedCallTree {
 }
 
 const defaultSort: IPersistedCallTree['sort'] = {
-  [TreeView.BottomUp]: SortBy.Self,
-  [TreeView.TopDown]: SortBy.Total,
+  [TreeView.BottomUp]: defaultCallTreeSort(TreeView.BottomUp),
+  [TreeView.TopDown]: defaultCallTreeSort(TreeView.TopDown),
 };
 
-const sortColumns: { [S in SortBy]: string } = {
-  [SortBy.Self]: 'self',
-  [SortBy.Total]: 'total',
-  [SortBy.Name]: 'name',
-};
-
-const columnSorts: Record<string, SortBy> = {
-  self: SortBy.Self,
-  total: SortBy.Total,
-  name: SortBy.Name,
-};
-
-const createSource = (
-  client: IModelClient,
-  view: TreeView,
-  sort: SortBy,
-  filterReady: Promise<unknown>,
-  filtered: boolean,
-): ILazyTreeSource<ITreeRow> => ({
-  getKey: row => String(row.id),
-  hasChildren: row => row.childCount > 0,
-  fetch: async (parent, offset, limit) => {
-    // the filter must be applied before querying rows; a failed filter
-    // leaves the previous one active, which is reported separately
-    await filterReady.catch(() => undefined);
-    return client.call('callTree.getChildren', view, parent?.id ?? -1, sort, offset, limit);
-  },
-  autoExpand: filtered
-    ? (row, depth, index) =>
-        row.matches === false && depth < AUTO_EXPAND_MAX_DEPTH && index < AUTO_EXPAND_PER_PARENT
-    : undefined,
-});
-
-const CallTreeApp: FunctionComponent<{
+export interface ICallTreeAppProps {
   client: IModelClient;
   host: IVscodeHost;
   config: IWebviewConfig;
-}> = ({ client, host, config }) => {
-  const kind = config.kind as 'cpuprofile' | 'heapprofile';
+  /** Kind of the values in the tree. Defaults to the document kind; traces have CPU call trees. */
+  valueKind?: 'cpuprofile' | 'heapprofile';
+  /** Extra toolbar content, e.g. the trace thread picker. */
+  toolbarExtra?: ComponentChild;
+  /** View type the flame button reopens the document with. */
+  flameViewType?: string;
+}
+
+export const CallTreeApp: FunctionComponent<ICallTreeAppProps> = ({
+  client,
+  host,
+  config,
+  valueKind,
+  toolbarExtra,
+  flameViewType = `jsProfileVisualizer.${config.kind}.flame`,
+}) => {
+  const kind = valueKind ?? (config.kind as 'cpuprofile' | 'heapprofile');
   const schema = useMemo(() => schemaForKind(kind), [kind]);
   const store = useMemo(() => persisted<IPersistedCallTree>(host, 'callTree'), [host]);
   const initial = useMemo(() => {
@@ -172,8 +150,11 @@ const CallTreeApp: FunctionComponent<{
       applyFilter(expr);
     }
     const t = new LazyTree<ITreeRow>(
-      createSource(client, initial.view, initial.sort[initial.view], filter.current.ready, !!expr),
-      { pageSize: PAGE_SIZE, autoExpandBudget: AUTO_EXPAND_BUDGET },
+      createCallTreeSource(client, initial.view, initial.sort[initial.view], {
+        ready: filter.current.ready,
+        filtered: !!expr,
+      }),
+      { pageSize: CALL_TREE_PAGE_SIZE, autoExpandBudget: AUTO_EXPAND_BUDGET },
     );
     t.expanded = expandedFor(initial.view, !!expr);
     t.onChange = () => forceUpdate(0);
@@ -182,13 +163,14 @@ const CallTreeApp: FunctionComponent<{
     return t;
   }, []);
 
-  const rows = tree.flatten();
+  // starts loading the roots concurrently with getInfo
+  tree.flatten();
   useEffect(() => () => tree.dispose(), []);
 
   const resetTree = (v: TreeView, s: SortBy) => {
     const filtered = !!filter.current.expr;
     tree.reset(
-      createSource(client, v, s, filter.current.ready, filtered),
+      createCallTreeSource(client, v, s, { ready: filter.current.ready, filtered }),
       expandedFor(v, filtered),
     );
     forceUpdate(0);
@@ -216,11 +198,7 @@ const CallTreeApp: FunctionComponent<{
     [view, sort],
   );
 
-  const onSort = (column: string) => {
-    const next = columnSorts[column];
-    if (next === undefined || next === sort) {
-      return;
-    }
+  const onSort = (next: SortBy) => {
     setSorts({ ...sorts, [view]: next });
     resetTree(view, next);
   };
@@ -246,76 +224,8 @@ const CallTreeApp: FunctionComponent<{
   };
 
   const showCallers = (locationId: number) => setCallers([locationId]);
+  const viewRef = useRef<HTMLDivElement>(null);
 
-  const columns: IColumn[] = [
-    {
-      id: 'self',
-      label: kind === 'cpuprofile' ? 'Self Time' : 'Self Size',
-      width: '150px',
-      align: 'right',
-      sortable: true,
-    },
-    {
-      id: 'total',
-      label: kind === 'cpuprofile' ? 'Total Time' : 'Total Size',
-      width: '150px',
-      align: 'right',
-      sortable: true,
-    },
-    { id: 'name', label: 'Function', width: 'minmax(0, 1fr)', sortable: true },
-  ];
-
-  const renderCells = (row: IItemRow<ITreeRow>, twistie: VNode) => {
-    const r = row.item;
-    const loc = locations!;
-    const file = getLocationLabel(loc, r.locationId);
-    const category = loc.category[r.locationId];
-    const virtual = !file;
-    return (
-      <Fragment>
-        <ValueCell value={r.selfValue} total={total} format={format} label="Self" />
-        <ValueCell value={r.totalValue} total={total} format={format} label="Total" />
-        <div
-          className={classes(
-            styles.cell,
-            styles.name,
-            (virtual || category === Category.System || category === Category.Deemphasized) &&
-              styles.dim,
-          )}
-        >
-          {twistie}
-          <span className={classes(styles.fn, r.matches && styles.match)} data-testid="fn">
-            {getFunctionName(loc, r.locationId)}
-          </span>
-          {file && (
-            <a
-              className={styles.file}
-              role="link"
-              title={`${file.full}\nCtrl/Cmd or Alt+click to open to the side`}
-              data-testid="file"
-              onClick={e => {
-                e.stopPropagation();
-                openSource(r.locationId, e.altKey || e.ctrlKey || e.metaKey);
-              }}
-            >
-              <bdi>{file.short}</bdi>
-            </a>
-          )}
-          <span className={styles.actions}>
-            <IconButton
-              icon="references"
-              label="Show callers & callees"
-              testId="show-callers"
-              tabIndex={-1}
-              onClick={() => showCallers(r.locationId)}
-            />
-          </span>
-        </div>
-      </Fragment>
-    );
-  };
-
-  const flameViewType = `jsProfileVisualizer.${kind}.flame`;
   const statusText = () => {
     if (error) {
       return error;
@@ -340,21 +250,18 @@ const CallTreeApp: FunctionComponent<{
 
   const ready = !!info && tree.rootsLoaded;
   const tablePane = (
-    <TreeTable<ITreeRow>
-      rows={locations ? rows : []}
-      columns={columns}
-      treeColumn={2}
-      label={view === TreeView.BottomUp ? 'Bottom-up call tree' : 'Top-down call tree'}
-      sortColumn={sortColumns[sort]}
-      sortDirection={sort === SortBy.Name ? 'ascending' : 'descending'}
+    <CallTreeTable
+      tree={tree}
+      locations={locations}
+      total={total}
+      kind={kind}
+      view={view}
+      sort={sort}
       onSort={onSort}
       focusedKey={focusedKey}
       onFocus={setFocusedKey}
-      onToggle={(key, expanded) => tree.setExpanded(key, expanded)}
-      onLoadMore={key => tree.loadMore(key)}
-      onActivate={(row, e) => openSource(row.item.locationId, e.altKey || e.ctrlKey || e.metaKey)}
-      onContextMenu={row => showCallers(row.item.locationId)}
-      renderCells={renderCells}
+      onOpen={openSource}
+      onShowCallers={showCallers}
       testId="call-tree"
       empty={
         progress?.phase === 'error' ? (
@@ -375,7 +282,7 @@ const CallTreeApp: FunctionComponent<{
   );
 
   return (
-    <div className={styles.view} data-testid="table-view">
+    <div className={styles.view} data-testid="table-view" ref={viewRef}>
       <Toolbar>
         <QueryInput
           schema={schema}
@@ -407,6 +314,7 @@ const CallTreeApp: FunctionComponent<{
             },
           ]}
         />
+        {toolbarExtra}
         <span className={styles.spacer} />
         <IconButton
           icon="flame"
@@ -434,7 +342,15 @@ const CallTreeApp: FunctionComponent<{
               filterKey={filter.current.seq}
               onNavigate={setCallers}
               onOpen={openSource}
-              onClose={() => setCallers(undefined)}
+              onClose={() => {
+                setCallers(undefined);
+                // return focus to the row the pane was opened from
+                viewRef.current
+                  ?.querySelector<HTMLElement>(
+                    '[data-testid=call-tree] [role=treeitem][tabindex="0"]',
+                  )
+                  ?.focus();
+              }}
             />
           )
         }

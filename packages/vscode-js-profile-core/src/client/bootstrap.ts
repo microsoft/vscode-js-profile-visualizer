@@ -5,6 +5,7 @@
 import { IWebviewConfig, IWebviewReadyMessage, WEBVIEW_CONFIG_ID } from '../common/types';
 import { ModelClient } from '../model/client';
 import { createVscodeHost, ViewMount } from './host';
+import { randomHex } from './ids';
 import { bindShell } from './shell';
 
 /** Reads the config the host embedded in the webview HTML. */
@@ -25,7 +26,7 @@ export const bootstrapWebview = (mount: ViewMount) => {
   const host = createVscodeHost();
   // unique per webview instance, so a recreated webview never receives
   // responses owed to its previous instance (see `ModelRequest.session`)
-  const session = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const session = randomHex(8);
   const client = new ModelClient(
     config.kind,
     {

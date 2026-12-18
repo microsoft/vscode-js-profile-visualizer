@@ -3,7 +3,7 @@
  *--------------------------------------------------------*/
 
 import { Fragment, FunctionComponent, h, VNode } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { formatPercent, formatValue } from 'vscode-js-profile-core/src/client/format';
 import { getFunctionName, getLocationLabel } from 'vscode-js-profile-core/src/client/locations';
 import { classes } from 'vscode-js-profile-core/src/client/util';
@@ -14,8 +14,8 @@ import {
   IModelClient,
   SortBy,
 } from 'vscode-js-profile-core/src/model/protocol';
-import { IItemRow, ROOT_KEY } from '../tree/lazyTree';
-import { IColumn, TreeTable } from '../tree/TreeTable';
+import { IItemRow, ROOT_KEY } from 'vscode-js-profile-core/src/client/tree/lazyTree';
+import { IColumn, TreeTable } from 'vscode-js-profile-core/src/client/tree/TreeTable';
 import { commonStyles as styles, errorMessage, IconButton, ValueCell } from './common';
 
 const LIMIT = 200;
@@ -157,9 +157,38 @@ export const CallersPane: FunctionComponent<{
   const file = getLocationLabel(info.locations, locationId);
   const format = (v: number) => formatValue(kind, v);
   const navigate = (id: number) => id !== locationId && onNavigate([...history, id]);
+  const name = getFunctionName(info.locations, locationId);
+
+  // move focus into the pane when it opens (and back at its start, where
+  // the Back button is disabled), so it's reachable from the keyboard
+  const region = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (history.length === 1) {
+      region.current?.focus();
+    }
+  }, [history]);
+  // navigating replaces the focused row; keep focus in the pane rather than losing it
+  useEffect(() => {
+    const active = document.activeElement;
+    if (!active || active === document.body) {
+      region.current?.focus();
+    }
+  }, [loaded]);
 
   return (
-    <Fragment>
+    <section
+      className={styles.pane}
+      ref={region}
+      tabIndex={-1}
+      aria-label={`Callers and callees of ${name}`}
+      onKeyDown={e => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }
+      }}
+    >
       <div className={styles.paneHeader} data-testid="callers-pane">
         <IconButton
           icon="arrow-left"
@@ -170,13 +199,19 @@ export const CallersPane: FunctionComponent<{
         />
         <span className={styles.paneTitle}>Callers &amp; Callees</span>
         <span className={styles.paneSubject} data-testid="callers-subject">
-          <strong>{getFunctionName(info.locations, locationId)}</strong>
+          <strong>{name}</strong>
           {file && (
             <a
               className={styles.file}
               role="link"
+              tabIndex={0}
               title={file.full}
               onClick={e => onOpen(locationId, e.altKey || e.ctrlKey || e.metaKey)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  onOpen(locationId, e.altKey || e.ctrlKey || e.metaKey);
+                }
+              }}
             >
               <bdi>{file.short}</bdi>
             </a>
@@ -190,7 +225,13 @@ export const CallersPane: FunctionComponent<{
           </span>
         )}
         <span className={styles.spacer} />
-        <IconButton icon="close" label="Close" testId="callers-close" onClick={onClose} />
+        <IconButton
+          icon="close"
+          label="Close"
+          shortcut="Escape"
+          testId="callers-close"
+          onClick={onClose}
+        />
       </div>
       {error ? (
         <div className={classes(styles.paneEmpty, styles.detached)}>{error}</div>
@@ -218,6 +259,6 @@ export const CallersPane: FunctionComponent<{
           />
         </div>
       )}
-    </Fragment>
+    </section>
   );
 };

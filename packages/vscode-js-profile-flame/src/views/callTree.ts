@@ -5,6 +5,7 @@
 import { IMountedView, IVscodeHost, ViewMount } from 'vscode-js-profile-core/src/client/host';
 import { getOpenDocumentRequest } from 'vscode-js-profile-core/src/client/locations';
 import { hideShell } from 'vscode-js-profile-core/src/client/shell';
+import { Segmented } from 'vscode-js-profile-core/src/client/tree/cells';
 import { formatCount } from 'vscode-js-profile-core/src/client/format';
 import {
   compileQuery,
@@ -19,6 +20,7 @@ import { classSwatch, ColorClass, colorClassNames, readTheme } from '../flame/co
 import { DetailsPanel } from '../flame/details';
 import { h, icon, loadError } from '../flame/dom';
 import styles from '../flame/flame.css';
+import { createHelpButton, createZoomControls, IShortcutSection } from '../flame/controls';
 import { FlameChart, IFlameChartState } from '../flame/flameChart';
 import { IRange } from '../flame/viewport';
 
@@ -45,13 +47,36 @@ const writeState = (host: IVscodeHost, patch: IPersistedState) => {
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-const HELP = [
-  'Wheel or pinch: zoom · Drag: pan · Shift+wheel: pan horizontally · Alt+wheel: scroll vertically',
-  'Shift+drag: measure a span',
-  'Click: select · Double-click: zoom to frame · Ctrl/Cmd+click: open file',
-  'Keys: arrows move the selection, + / - zoom, 0 resets the zoom, Enter zooms to the selection,',
-  'Backspace returns to the previous selection, Escape clears it',
-].join('\n');
+const SHORTCUTS: IShortcutSection[] = [
+  {
+    title: 'Mouse',
+    items: [
+      ['Wheel or pinch', 'Zoom around the pointer'],
+      ['Drag', 'Pan'],
+      ['Shift+wheel', 'Pan horizontally'],
+      ['Alt+wheel', 'Scroll vertically'],
+      ['Shift+drag', 'Measure a span'],
+      ['Click', 'Select a frame'],
+      ['Double-click', 'Zoom to a frame'],
+      ['Ctrl/Cmd+click', 'Open the source'],
+    ],
+  },
+  {
+    title: 'Keyboard (with the chart focused)',
+    items: [
+      ['W / S, + / -', 'Zoom in / out'],
+      ['A / D, Shift+← / →', 'Pan'],
+      ['0', 'Show everything'],
+      ['↑ / ↓', 'Select the caller / a callee'],
+      ['← / →', 'Select the previous / next frame'],
+      ['Enter', 'Zoom to the selection'],
+      ['Ctrl/Cmd+Enter', 'Open the source'],
+      ['Backspace', 'Back to the previous selection'],
+      ['Escape', 'Clear the selection'],
+      ['Tab', 'Move to the selection details'],
+    ],
+  },
+];
 
 // read at load, since the playground rewrites the URL when it mounts views
 const forcedRenderer = (() => {
@@ -140,31 +165,42 @@ export const mountFlameChart: ViewMount = (container, client, host, config) => {
     }
   };
 
-  // mode toggle
-  const modeButtons = new Map<FlameMode, HTMLButtonElement>();
-  const modes = h('div', { className: styles.segmented, role: 'group', 'aria-label': 'Layout' });
-  for (const [m, label, title, testid] of [
-    [FlameMode.Chronological, 'Chronological', 'Stacks over time', 'mode-chronological'],
-    [
-      FlameMode.LeftHeavy,
-      'Left Heavy',
-      'Identical stacks merged, heaviest first',
-      'mode-left-heavy',
-    ],
-  ] as const) {
-    const button = h(
-      'button',
-      { title, 'aria-pressed': 'false', 'data-testid': testid, onClick: () => setMode(m) },
-      label,
-    );
-    modeButtons.set(m, button);
-    modes.append(button);
-  }
+  // layout switcher: the shared radio group (one tab stop, arrow keys switch)
+  const modeOptions = [
+    {
+      value: FlameMode.Chronological,
+      label: 'Chronological',
+      title: 'Stacks over time',
+      testId: 'mode-chronological',
+    },
+    {
+      value: FlameMode.LeftHeavy,
+      label: 'Left Heavy',
+      title: 'Identical stacks merged, heaviest first',
+      testId: 'mode-left-heavy',
+    },
+  ];
+  let currentMode = FlameMode.LeftHeavy;
+  const modes = h('div', {});
   modes.hidden = true;
+  const renderModes = () =>
+    render(
+      preact(Segmented<FlameMode>, {
+        options: modeOptions,
+        value: currentMode,
+        onChange: setMode,
+        label: 'Layout',
+      }),
+      modes,
+    );
 
   const setMode = (m: FlameMode) => {
+    if (m === currentMode) {
+      return;
+    }
+    currentMode = m;
+    renderModes();
     chart?.setMode(m);
-    modeButtons.forEach((b, k) => b.setAttribute('aria-pressed', String(k === m)));
     writeState(host, { mode: m, view: undefined, scrollTop: 0 });
   };
 
@@ -194,30 +230,23 @@ export const mountFlameChart: ViewMount = (container, client, host, config) => {
   });
   themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
+  const zoom = createZoomControls({
+    zoomIn: () => chart?.zoomBy(0.7),
+    zoomOut: () => chart?.zoomBy(1 / 0.7),
+    reset: () => chart?.resetZoom(),
+  });
+  const help = createHelpButton(SHORTCUTS);
+
   const toolbar = h(
     'div',
     { className: styles.toolbar },
     filterHost,
     modes,
-    h(
-      'button',
-      {
-        className: styles.iconButton,
-        title: 'Reset zoom (0)',
-        'aria-label': 'Reset zoom',
-        'data-testid': 'reset-zoom',
-        onClick: () => chart?.resetZoom(),
-      },
-      icon('screen-normal'),
-    ),
-    h(
-      'span',
-      { className: styles.iconButton, title: HELP, 'aria-label': HELP, tabindex: 0 },
-      icon('info'),
-    ),
     status,
     h('span', { className: styles.spacer }),
     legend,
+    zoom.element,
+    help.element,
     h(
       'button',
       {
@@ -256,7 +285,8 @@ export const mountFlameChart: ViewMount = (container, client, host, config) => {
         ? FlameMode.LeftHeavy
         : FlameMode.Chronological;
     modes.hidden = !info.hasTimeline;
-    modeButtons.forEach((b, k) => b.setAttribute('aria-pressed', String(k === mode)));
+    currentMode = mode;
+    renderModes();
 
     const open = (locationId: number, toSide: boolean) =>
       host.openDocument(getOpenDocumentRequest(loaded.locations, locationId, toSide));
@@ -288,6 +318,7 @@ export const mountFlameChart: ViewMount = (container, client, host, config) => {
       onStateChange: (s: IFlameChartState) =>
         writeState(host, { mode: s.mode, view: s.view, scrollTop: s.scrollTop }),
       onError: e => setStatus(errorText(e), true),
+      onZoomState: s => zoom.update(s),
     });
     body.append(details.element);
 
@@ -313,8 +344,10 @@ export const mountFlameChart: ViewMount = (container, client, host, config) => {
     dispose: () => {
       disposed = true;
       themeObserver.disconnect();
+      help.dispose();
       chart?.dispose();
       render(null, filterHost);
+      render(null, modes);
     },
   };
   return mounted;

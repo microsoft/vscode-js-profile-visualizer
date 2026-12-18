@@ -54,7 +54,7 @@ export const formatBytes = (bytes: number) =>
     : `${numberFormat.format(bytes / 1024)} kB`;
 
 export const formatValue = (kind: DocumentKind, v: number) =>
-  kind === 'cpuprofile' ? formatTime(v) : formatBytes(v);
+  kind === 'cpuprofile' || kind === 'trace' ? formatTime(v) : formatBytes(v);
 
 export interface IViewChrome {
   root: HTMLElement;

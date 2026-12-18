@@ -32,6 +32,7 @@ export const extensions = {
       'cpu-client': 'src/entries/cpu-client.ts',
       'heap-client': 'src/entries/heap-client.ts',
       'heapsnapshot-client': 'src/entries/heapsnapshot-client.ts',
+      'trace-client': 'src/entries/trace-client.ts',
     },
   },
   'vscode-js-profile-flame': {
@@ -39,6 +40,7 @@ export const extensions = {
       'cpu-client': 'src/entries/cpu-client.ts',
       'heap-client': 'src/entries/heap-client.ts',
       'heapsnapshot-client': 'src/entries/heapsnapshot-client.ts',
+      'trace-client': 'src/entries/trace-client.ts',
       realtime: 'src/realtime/client.ts',
     },
   },

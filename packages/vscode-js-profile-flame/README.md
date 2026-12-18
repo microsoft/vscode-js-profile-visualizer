@@ -8,9 +8,9 @@ This extension works with the [Table Visualizer for JavaScript Profiles](https:/
 
 ## Opening a profile
 
-You can open `.cpuprofile` files (CPU profiles) and `.heapprofile` files (sampling heap profiles) as flame charts. To record one in VS Code, start debugging a Node.js or browser target with the [JavaScript debugger](https://github.com/microsoft/vscode-js-debug). Then run **Debug: Take Performance Profile** from the Command Palette or the Call Stack view, or select the record button in the Realtime Performance view. Profiles from `node --cpu-prof`, `node --heap-prof` and the browser DevTools work too.
+You can open `.cpuprofile` files (CPU profiles) and `.heapprofile` files (sampling heap profiles), also gzipped, as flame charts. To record one in VS Code, start debugging a Node.js or browser target with the [JavaScript debugger](https://github.com/microsoft/vscode-js-debug). Then run **Debug: Take Performance Profile** from the Command Palette or the Call Stack view, or select the record button in the Realtime Performance view. Profiles from `node --cpu-prof`, `node --heap-prof` and the browser DevTools work too.
 
-Profiles open in the table by default. To switch to the flame chart, select the 🔥 button in the table's toolbar, or run **View: Reopen Editor With...** and select the flame graph visualizer. The table button in the chart's toolbar switches back.
+Profiles open in the table by default. To switch to the flame chart, select the 🔥 button in the table's toolbar, or run **View: Reopen Editor With...** and select **CPU Profile (Flame Chart)** or **Heap Profile (Flame Chart)**. The table button in the chart's toolbar switches back.
 
 The extension also works in [vscode.dev](https://vscode.dev), on remote workspaces, and in untrusted and virtual workspaces.
 
@@ -63,6 +63,23 @@ Selecting a box opens a details panel with the function's self and total time (o
 
 Type in the filter box to highlight the matching functions, and the number of matches is shown next to the box. The filter uses the same query language as the table: plain text matches function names, URLs and paths, and `@column<operator>value` filters on a column. For example, `@selfTime>1000` matches functions with more than 1 ms of self time, and `@path~=/node_modules/` matches dependencies. Select the **?** button in the filter box for the full list of columns. The [table extension's documentation](https://marketplace.visualstudio.com/items?itemName=ms-vscode.vscode-js-profile-table) describes the syntax.
 
+## Performance traces
+
+Browser performance traces (recordings from the Performance panel of Chrome DevTools, chrome://tracing, Node.js `--trace-events`, and VS Code traces, in the Trace Event Format) can be shown in a timeline.
+
+- Traces open in the table of the [Table Visualizer](https://marketplace.visualstudio.com/items?itemName=ms-vscode.vscode-js-profile-table) by default. Select the 🔥 button in its toolbar, or run **View: Reopen Editor With...** and select **Browser Performance Trace (Timeline)**, to see the timeline. This works for any `.json`, `.json.gz` or `node_trace.*.log` file; gzipped traces are read directly, and files that aren't traces open in VS Code's default editor instead.
+- Select the table icon in the timeline to switch back. Both views share the parsed trace.
+
+The timeline is laid out like the DevTools Performance panel:
+
+- The **overview** at the top shows the activity of the selected thread by category, with page markers and long tasks. Drag across it to zoom to a range, and double-click it to show the whole trace again.
+- The **Timings** track shows navigation and page load markers (FP, FCP, LCP, DCL, Load) as flags, `performance.mark()` calls as ticks, and `performance.measure()` calls as bars. The **Interactions** track shows each user interaction with its input delay, processing time and presentation delay; interactions slower than 200 ms are highlighted.
+- Each **thread** has a track of its tasks and events, colored by category (Scripting, Rendering, Painting, Loading, GPU, System), with the JavaScript functions from the CPU samples nested inside them. Function boxes are orange for your code, teal for `node_modules`, and grey-blue for native code. Long tasks show a red triangle and red hatching past 50 ms, and other warnings, such as forced reflows, show a red triangle. The main thread is expanded; select a track's header to expand or collapse it, and use the threads button in the toolbar to hide tracks.
+- Zoom with the mouse wheel or a pinch, or with **W** and **S**; pan by dragging or with **A** and **D**. **Shift**+drag measures a span, **0** shows the whole trace, and **Escape** clears the selection.
+- Hover an event to see its duration and self time. Select it to see its details below: category, start, duration, self time, arguments, warnings, and its stack. For a JavaScript function, its source link opens the file (or **Ctrl**/**Cmd**+click the box). Double-click an event to zoom to it.
+- The panel at the bottom covers the selected event, or the visible range when nothing is selected, on the selected thread: **Summary** breaks the time down by category and lists the events with the most self time, and **Bottom-Up** and **Call Tree** show the JavaScript functions sampled in that range.
+- The filter dims the events and functions whose names don't match.
+
 ## Heap snapshot retainers
 
 Open a `.heapsnapshot` file (it opens in the table), then select the graph icon beside an object to see what keeps it alive. The object is at the top, and the objects that retain it are drawn below it, back toward the GC roots.
@@ -80,7 +97,7 @@ While you debug a JavaScript target (a launch type of `node`, `chrome`, `msedge`
 
 ![The Realtime Performance view](https://raw.githubusercontent.com/microsoft/vscode-js-profile-visualizer/main/packages/vscode-js-profile-flame/resources/realtime-view.png)
 
-For Node.js, it shows CPU and heap usage. For browsers, it also shows the DOM node count, restyles per second and relayouts per second. Select the labels below the chart to show or hide series. The view's title bar has buttons to show each series on its own chart and to take a profile of the running program.
+For Node.js, it shows CPU and heap usage. For browsers, it also shows the DOM node count, restyles per second and relayouts per second. Select the labels below the chart to show or hide series. The view's title bar has buttons to choose the charts, to split them into one chart per series (or combine them again), and to take a profile of the running program.
 
 | Setting | Description |
 | --- | --- |

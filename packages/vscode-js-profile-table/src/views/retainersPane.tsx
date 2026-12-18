@@ -11,8 +11,12 @@ import {
   IHeapNodeRow,
   IModelClient,
 } from 'vscode-js-profile-core/src/model/protocol';
-import { IItemRow, ILazyTreeSource, LazyTree } from '../tree/lazyTree';
-import { TreeTable } from '../tree/TreeTable';
+import {
+  IItemRow,
+  ILazyTreeSource,
+  LazyTree,
+} from 'vscode-js-profile-core/src/client/tree/lazyTree';
+import { TreeTable } from 'vscode-js-profile-core/src/client/tree/TreeTable';
 import { commonStyles as styles, IconButton, ValueCell } from './common';
 import { formatDistance, heapColumns, HeapNodeName } from './heapCommon';
 
@@ -105,7 +109,10 @@ export const RetainersPane: FunctionComponent<{
   };
 
   return (
-    <Fragment>
+    <section
+      className={styles.pane}
+      aria-label={node ? `Retainers of ${node.name} @${node.id}` : 'Retainers'}
+    >
       <div className={styles.paneHeader} data-testid="retainers-pane">
         <span className={styles.paneTitle}>Retainers</span>
         {node && (
@@ -128,7 +135,7 @@ export const RetainersPane: FunctionComponent<{
           rows={tree.flatten()}
           columns={heapColumns('Object', false)}
           treeColumn={0}
-          label="Retainers"
+          label={node ? `Retainers of ${node.name} @${node.id}` : 'Retainers'}
           focusedKey={focused}
           onFocus={setFocused}
           onToggle={(key, expanded) => tree.setExpanded(key, expanded)}
@@ -140,6 +147,6 @@ export const RetainersPane: FunctionComponent<{
       ) : (
         <div className={styles.paneEmpty}>Select an object to see what retains it.</div>
       )}
-    </Fragment>
+    </section>
   );
 };
